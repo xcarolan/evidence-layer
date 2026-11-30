@@ -144,5 +144,104 @@ def test_companies_house_skipped_for_non_uk(monkeypatch):
 
 def test_registry_availability_is_reported(monkeypatch):
     monkeypatch.delenv("COMPANIES_HOUSE_API_KEY", raising=False)
+    monkeypatch.delenv("NZBN_API_KEY", raising=False)
     out = R.primary_sources({"legal_name": "Nobody Ltd", "jurisdiction": "GB"})
-    assert out["available"] == {"edgar": True, "companies_house": False}
+    assert out["available"]["edgar"] is True
+    assert out["available"]["companies_house"] is False
+    assert out["available"]["nzbn"] == {"api": False, "public_register": True}
+
+
+def test_nz_uses_the_api_when_keyed(monkeypatch):
+    monkeypatch.setenv("NZBN_API_KEY", "test-key")
+    captured = {}
+
+    def fake_get(url, **kw):
+        captured["url"] = url
+        captured["params"] = kw.get("params")
+        captured["headers"] = kw.get("headers")
+        body = {"totalResults": 1, "items": [{
+            "nzbn": "9429051015664", "entityName": "SCCL NEW ZEALAND LIMITED",
+            "entityTypeCode": "LTD", "entityTypeDescription": "NZ Limited Company",
+            "entityStatusCode": "REGISTERED", "entityStatusDescription": "Registered",
+            "registrationDate": "2023-01-05T00:00:00Z", "tradingNames": ["Southern Cross Cable Network"]}]}
+        return type("R", (), {"status_code": 200, "json": staticmethod(lambda: body)})()
+
+    monkeypatch.setattr(R.httpx, "get", fake_get)
+    docs, why = R.nz_documents("Southern Cross Cable Network")
+    assert why is None
+    assert captured["url"] == R.NZBN_SEARCH
+    assert captured["headers"]["Ocp-Apim-Subscription-Key"] == "test-key"
+    assert captured["params"]["search-term"] == "Southern Cross Cable Network"
+    assert docs[0]["method"] == "nzbn-api"
+    assert "9429051015664" in docs[0]["body"]
+
+
+def test_nz_falls_back_to_the_public_register_without_a_key(monkeypatch):
+    monkeypatch.delenv("NZBN_API_KEY", raising=False)
+    html = ('<a class="link" href="javascript:viewCompanyDetails(\'8552867\');">'
+            '<span class="entityName">SCCL NEW ZEALAND LIMITED</span> '
+            '<span class="entityInfo">(8552867) (NZBN: 9429051015664) Registered '
+            '<span class="entityType">NZ Limited Company</span></span></a>')
+    monkeypatch.setattr(R.httpx, "get", lambda url, **kw: type("R", (), {
+        "status_code": 200, "text": html})())
+    docs, why = R.nz_documents("Southern Cross Cable Network")
+    assert why is None
+    assert docs[0]["method"] == "public-register-html"
+    assert docs[0]["kind"] == "registry_extract"
+    assert "8552867" in docs[0]["title"]
+    assert "9429051015664" in docs[0]["body"]
+    assert "Registered" in docs[0]["body"]
+
+
+def test_nz_register_search_shortens_an_over_specific_query(monkeypatch):
+    """The register rejects 'Southern Cross Cable Network' but matches 'southern cross cable'."""
+    monkeypatch.delenv("NZBN_API_KEY", raising=False)
+    seen = []
+
+    def fake_get(url, **kw):
+        q = kw["params"]["q"]
+        seen.append(q)
+        if q == "Southern Cross Cable Network":
+            return type("R", (), {"status_code": 200, "text": "<html>No results</html>"})()
+        return type("R", (), {"status_code": 200, "text": (
+            '<span class="entityName">SCCL NEW ZEALAND LIMITED</span> '
+            '<span class="entityInfo">(8552867) (NZBN: 9429051015664) Registered '
+            '<span class="entityType">NZ Limited Company</span></span>')})()
+
+    monkeypatch.setattr(R.httpx, "get", fake_get)
+    docs, why = R.nz_documents("Southern Cross Cable Network")
+    assert why is None
+    assert seen[0] == "Southern Cross Cable Network"
+    assert len(seen) > 1  # it retried with a shorter term
+    assert docs
+
+
+def test_nz_register_prefers_a_registered_entity_over_a_removed_one(monkeypatch):
+    monkeypatch.delenv("NZBN_API_KEY", raising=False)
+    html = ('<span class="entityName">SOUTHERN CROSS REMOVED CO</span> '
+            '<span class="entityInfo">(111111) (NZBN: 9429000000001) Removed '
+            '<span class="entityType">NZ Limited Company</span></span>'
+            '<span class="entityName">SOUTHERN CROSS CABLE NETWORK LIMITED</span> '
+            '<span class="entityInfo">(8552867) (NZBN: 9429051015664) Registered '
+            '<span class="entityType">NZ Limited Company</span></span>')
+    monkeypatch.setattr(R.httpx, "get", lambda url, **kw: type("R", (), {
+        "status_code": 200, "text": html})())
+    docs, _ = R.nz_documents("Southern Cross Cable Network")
+    assert "8552867" in docs[0]["title"]
+
+
+def test_nz_public_register_parse_failure_is_reported(monkeypatch):
+    monkeypatch.delenv("NZBN_API_KEY", raising=False)
+    monkeypatch.setattr(R.httpx, "get", lambda url, **kw: type("R", (), {
+        "status_code": 200, "text": "<html>no results here</html>"})())
+    docs, why = R.nz_documents("Nonexistent Company")
+    assert docs == []
+    assert "public register" in why
+
+
+def test_nz_jurisdiction_routes_to_nz_registry(monkeypatch):
+    monkeypatch.setattr(R, "nz_documents", lambda n: ([{"kind": "registry_extract", "title": "t",
+                                                        "url": "u", "body": "b", "derived": True}], None))
+    out = R.primary_sources({"legal_name": "Southern Cross Cable Network", "jurisdiction": "NZ"})
+    assert [d["kind"] for d in out["documents"]] == ["registry_extract"]
+    assert out["available"]["nzbn"]["public_register"] is True

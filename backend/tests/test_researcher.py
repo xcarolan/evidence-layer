@@ -38,8 +38,11 @@ def test_every_required_class_has_a_search_plan():
 
 
 def test_plan_has_no_orphan_classes():
+    """Every searchable class should either satisfy a dimension or be declared identity-only."""
+    required = set(researcher.classes(ANCHORS))
+    identity = {"registry_extract"}  # proves existence, satisfies no scored dimension
     for klass in researcher.PLAN:
-        assert klass in researcher.classes(ANCHORS), f"{klass} is not required by any dimension"
+        assert klass in required or klass in identity, f"{klass} is neither required nor identity"
 
 
 def test_probably_irrelevant_pages_are_not_admitted(monkeypatch):
@@ -112,10 +115,11 @@ def test_research_without_a_provider_fails_the_job(monkeypatch):
 def test_researched_documents_are_usable_by_the_prompt_builder(monkeypatch):
     """Regression: the researcher stored retrieved_at and the prompt read date, which 500'd."""
     monkeypatch.setattr(researcher, "discover", lambda e, a, only=None: (
-        [{"url": "https://example.test/a", "title": "Register", "class_hint": "registry_extract"}], []))
+        [{"url": "https://example.test/a", "title": "PSC register",
+          "class_hint": "ownership_filing"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "Company 1234"})
     monkeypatch.setattr(researcher, "classify", lambda a, c, b: {
-        "https://example.test/a": {"class": "registry_extract", "reason": "register"}})
+        "https://example.test/a": {"class": "ownership_filing", "reason": "register"}})
     docs = researcher.research({"legal_name": "T"}, ANCHORS)["documents"]
     stored = [{**d, "id": "EV-1"} for d in docs]
     prompt = llm.build_prompt(ANCHORS, {"legal_name": "T"}, stored, ["ownership_transparency"])

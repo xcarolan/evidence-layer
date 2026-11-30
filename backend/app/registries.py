@@ -35,6 +35,12 @@ CH_PSC = "https://api.company-information.service.gov.uk/company/{number}/person
 CH_FILINGS = "https://api.company-information.service.gov.uk/company/{number}/filing-history"
 CH_PUBLIC = "https://find-and-update.company-information.service.gov.uk/company/{number}"
 
+# New Zealand — NZBN API v5 (free key, manual approval ~1 business day).
+NZBN_SEARCH = "https://api.business.govt.nz/gateway/nzbn/v5/entities"
+NZBN_DETAIL = "https://api.business.govt.nz/gateway/nzbn/v5/entities/{nzbn}"
+NZ_REGISTER_SEARCH = ("https://app.companiesoffice.govt.nz/companies/app/ui/pages/companies/search")
+NZ_ENTITY_PAGE = "https://app.companiesoffice.govt.nz/companies/app/ui/pages/companies/{number}"
+
 _TICKERS: list[dict] | None = None
 
 # XBRL concepts worth reading, in the order we prefer them.
@@ -311,6 +317,134 @@ def ch_documents(name: str) -> tuple[list[dict], str | None]:
     return docs, None
 
 
+def nz_key() -> str:
+    return os.getenv("NZBN_API_KEY", "")
+
+
+def nz_available() -> dict:
+    return {"api": bool(nz_key()), "public_register": True}
+
+
+def _nzbn_api(name: str) -> tuple[list[dict], str | None]:
+    """NZBN API v5 — the supported path, once a subscription key is provisioned."""
+    if not nz_key():
+        return [], "NZBN_API_KEY not configured"
+    try:
+        r = httpx.get(NZBN_SEARCH, timeout=60,
+                      headers={"Ocp-Apim-Subscription-Key": nz_key(), "Accept": "application/json"},
+                      params={"search-term": name, "page-size": 5})
+        if r.status_code != 200:
+            return [], f"NZBN API returned {r.status_code}"
+        body = r.json()
+    except Exception as e:
+        return [], f"NZBN API failed: {type(e).__name__}"
+
+    items = body.get("items") or []
+    if not items:
+        return [], "no NZBN match"
+    it = items[0]
+    nzbn = it.get("nzbn", "")
+    docs = [{
+        "title": f"NZBN register — {it.get('entityName', name)} ({nzbn})",
+        "issuer": "NZBN (MBIE)",
+        "date": date.today().isoformat(),
+        "url": f"https://www.nzbn.govt.nz/mynzbn/search/?q={nzbn}",
+        "kind": "registry_extract",
+        "derived": True,
+        "method": "nzbn-api",
+        "body": (f"New Zealand Business Number register (primary business data).\n"
+                 f"Entity name: {it.get('entityName')}\nNZBN: {nzbn}\n"
+                 f"Entity type: {it.get('entityTypeDescription')} ({it.get('entityTypeCode')})\n"
+                 f"Status: {it.get('entityStatusDescription')} ({it.get('entityStatusCode')})\n"
+                 f"Registration date: {it.get('registrationDate')}\n"
+                 f"Trading names: {', '.join(it.get('tradingNames') or []) or 'none recorded'}\n"
+                 f"Total matches for the search: {body.get('totalResults')}"),
+    }]
+    return docs, None
+
+
+def _nz_public_register(name: str) -> tuple[list[dict], str | None]:
+    """Fallback: the public Companies Register search page, parsed.
+
+    This is a single page fetch against a public register, used only when no NZBN
+    subscription key is configured. It is marked method='public-register-html' so the
+    record never implies it came from the API, and production should provision the key.
+
+    The register matches trading names loosely and rejects over-specific queries, so the
+    search term is shortened progressively rather than assumed to work verbatim.
+    """
+    words = name.split()
+    queries = [name]
+    if len(words) > 3:
+        queries.append(" ".join(words[:3]))
+    if len(words) > 2:
+        queries.append(" ".join(words[:2]))
+
+    html, used = "", None
+    for q in queries:
+        try:
+            r = httpx.get(NZ_REGISTER_SEARCH, timeout=60,
+                          params={"q": q, "entityTypes": "ALL",
+                                  "entityStatusGroups": "ALL", "mode": "standard"},
+                          headers={"User-Agent": "evidence-layer demo"}, follow_redirects=True)
+        except Exception as e:
+            return [], f"Companies Register page failed: {type(e).__name__}"
+        if r.status_code != 200:
+            continue
+        if '(NZBN:' in r.text:
+            html, used = r.text, q
+            break
+
+    if not html:
+        return [], "no match parsed from the public Companies Register"
+
+    rows = re.findall(
+        r'<span class="entityName">([^<]+)</span>\s*'
+        r'<span class="entityInfo">\s*\((\d{6,9})\)\s*\(NZBN:\s*(\d{13})\)\s*([^<]*)',
+        html)
+    if not rows:
+        return [], "register returned a page but no entity rows could be parsed"
+
+    wanted = _tokens(name)
+    scored = []
+    for entity_name, number, nzbn, status in rows:
+        overlap = len(wanted & _tokens(entity_name)) / (len(wanted) or 1)
+        bonus = 0.5 if "registered" in status.lower() else 0.0
+        scored.append((overlap + bonus, entity_name.strip(), number, nzbn, status.strip()))
+    scored.sort(reverse=True)
+
+    docs = []
+    for score, entity_name, number, nzbn, status in scored[:2]:
+        docs.append({
+            "title": f"NZ Companies Register — {entity_name} ({number})",
+            "issuer": "New Zealand Companies Office",
+            "date": date.today().isoformat(),
+            "url": NZ_ENTITY_PAGE.format(number=number),
+            "kind": "registry_extract",
+            "derived": True,
+            "method": "public-register-html",
+            "body": (f"Entry parsed from the public Companies Register search.\n"
+                     f"Entity name: {entity_name}\nCompany number: {number}\n"
+                     f"NZBN: {nzbn}\nRegister status: {status}\n"
+                     f"Source: {NZ_REGISTER_SEARCH} (search term '{used}')\n"
+                     f"This establishes that the entity is on the register, its numbers and its "
+                     f"status. It does not carry ownership, directors or filed accounts."),
+        })
+    return docs, None
+
+
+def nz_documents(name: str) -> tuple[list[dict], str | None]:
+    """NZ registry evidence: API if keyed, public register otherwise."""
+    docs, why = _nzbn_api(name)
+    if docs:
+        return docs, None
+    api_why = why
+    docs, why = _nz_public_register(name)
+    if docs:
+        return docs, None
+    return [], f"NZBN API: {api_why}; public register: {why}"
+
+
 def primary_sources(entity: dict) -> dict:
     """Everything the registries can settle, plus what they could not."""
     name = entity["legal_name"]
@@ -333,8 +467,13 @@ def primary_sources(entity: dict) -> dict:
         docs.extend(got)
         if why:
             gaps.append({"class": "Companies House", "note": why})
+    elif jurisdiction.startswith(("NZ", "NEW ZEALAND", "AOTEAROA")):
+        got, why = nz_documents(name)
+        docs.extend(got)
+        if why:
+            gaps.append({"class": "NZBN / Companies Register", "note": why})
     else:
-        calls.append("Companies House skipped (non-UK jurisdiction)")
+        calls.append("Companies House and NZBN skipped (jurisdiction not UK or NZ)")
 
     return {"documents": docs, "gaps": gaps, "notes": calls, "available": {
-        "edgar": edgar_available(), "companies_house": ch_available()}}
+        "edgar": edgar_available(), "companies_house": ch_available(), "nzbn": nz_available()}}

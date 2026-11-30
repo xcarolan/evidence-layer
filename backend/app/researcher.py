@@ -84,6 +84,15 @@ def classes(anchors: dict) -> list[str]:
     return sorted(out)
 
 
+# Identity evidence proves an entity exists and is registered. It satisfies no scored
+# dimension, but it is still worth retrieving, so it is searched without being required.
+IDENTITY_CLASSES = {"registry_extract"}
+
+
+def search_classes(anchors: dict) -> list[str]:
+    return sorted(set(classes(anchors)) | IDENTITY_CLASSES)
+
+
 def _search(query: str, limit: int = 4) -> list[dict]:
     key = tavily_key()
     if not key:
@@ -123,7 +132,7 @@ def discover(entity: dict, anchors: dict, only: list[str] | None = None) -> tupl
     candidates, searched = [], []
     seen: set[str] = set()
 
-    for klass in (only if only is not None else classes(anchors)):
+    for klass in (only if only is not None else search_classes(anchors)):
         queries = PLAN.get(klass, [])
         searched.append({"class": klass, "queries": [q.format(name=name) for q in queries]})
         per_class = 0
@@ -184,7 +193,7 @@ def research(entity: dict, anchors: dict) -> dict:
     # Do not spend a search on a class a registry has already settled. A register entry
     # outranks a web page, and searching anyway would invite a weaker document to compete
     # with a primary one.
-    missing = [c for c in classes(anchors) if c not in have]
+    missing = [c for c in search_classes(anchors) if c not in have]
     candidates, searched = discover(entity, anchors, only=missing)
     bodies = _extract([c["url"] for c in candidates])
     labels = classify(anchors, candidates, bodies)

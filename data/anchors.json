@@ -1,5 +1,5 @@
 {
-  "version": "anchor-v1.4",
+  "version": "anchor-v1.5",
   "ratified": "2026-10-02",
   "dimensions": {
     "financial_stability": {
@@ -60,7 +60,6 @@
         "2": "Disclosed, verified against register, and no change in 24 months"
       },
       "requires": [
-        "registry_extract",
         "ownership_filing"
       ]
     },
@@ -81,5 +80,5 @@
       ]
     }
   },
-  "notes": "Each dimension declares the evidence classes that can satisfy it. Coverage is computed in code from the bundle's document classes before the model is called, and a dimension with no qualifying evidence is set to null without being asked about. The model's own statement of what it had is never trusted."
+  "notes": "Each dimension declares the evidence classes that can satisfy it. Coverage is computed in code from the bundle's document classes before the model is called, and a dimension with no qualifying evidence is set to null without being asked about. The model's own statement of what it had is never trusted. Identity evidence (registry_extract) establishes that an entity exists and is registered; it is recorded for provenance but satisfies no scored dimension on its own."
 }
