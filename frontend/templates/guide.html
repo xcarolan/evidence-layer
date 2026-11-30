@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% set active = 'guide' %}
+{% block title %}Guide — Evidence Layer{% endblock %}
+
+{% block content %}
+<h1>What this is, in plain terms</h1>
+<p class="lede">
+  Ten fictional companies are being assessed as third parties you might onboard — a supplier, a service
+  provider, an outsourced processor. Each gets a risk score, a verdict, and a record you can inspect line by
+  line. The point of the demo is not the companies. It is that <strong>every figure on those records can be
+  traced to a rule and a source document</strong>, and that a machine is not allowed to make the damaging
+  decisions on its own.
+</p>
+
+<h2>1. What is being measured</h2>
+<p>
+  Five dimensions, each scored against written anchors — a five-point scale from −2 to +2, where every point
+  has a sentence defining it. The weights differ because not all risks are equal.
+</p>
+<table>
+  <thead><tr><th>Dimension</th><th class="num">Weight</th><th>What it asks</th></tr></thead>
+  <tbody>
+    <tr><td>{{ dims.financial_stability.label }}</td><td class="num">{{ dims.financial_stability.weight }}</td>
+        <td>Can they pay their debts, and is anyone independent saying so?</td></tr>
+    <tr><td>{{ dims.sanctions_adverse_media.label }}</td><td class="num">{{ dims.sanctions_adverse_media.weight }}</td>
+        <td>Are they on a watchlist, or the subject of unresolved adverse reporting?</td></tr>
+    <tr><td>{{ dims.data_protection.label }}</td><td class="num">{{ dims.data_protection.weight }}</td>
+        <td>Is there independent evidence their controls work — not just a claim?</td></tr>
+    <tr><td>{{ dims.ownership_transparency.label }}</td><td class="num">{{ dims.ownership_transparency.weight }}</td>
+        <td>Can you tell who actually owns them?</td></tr>
+    <tr><td>{{ dims.operational_resilience.label }}</td><td class="num">{{ dims.operational_resilience.weight }}</td>
+        <td>Have they proven they can recover from failure?</td></tr>
+  </tbody>
+</table>
+<p class="faint" style="font-size:13px">
+  Weights total 12. Each dimension score is mapped onto 0–10, and the overall score is the weighted average of
+  the dimensions that actually carry evidence.
+</p>
+
+<h2>2. How a record gets built</h2>
+<div class="grid cols-3" style="margin-bottom:8px">
+  <div class="panel">
+    <div class="mono faint" style="font-size:11px">STAGE 1</div>
+    <h3>Research</h3>
+    <p class="faint" style="font-size:13.5px;margin:0">Collects documents — accounts, registers, screening results,
+      attestations — and records where each came from. Every claim must point at a document.</p>
+  </div>
+  <div class="panel">
+    <div class="mono faint" style="font-size:11px">STAGE 2</div>
+    <h3>Propose</h3>
+    <p class="faint" style="font-size:13.5px;margin:0">A model reads the evidence and proposes a score per
+      dimension by choosing an anchor. It also writes the summary and names its sources.</p>
+  </div>
+  <div class="panel">
+    <div class="mono faint" style="font-size:11px">STAGE 3</div>
+    <h3>Compute</h3>
+    <p class="faint" style="font-size:13.5px;margin:0"><strong>Code</strong> turns those anchor choices into the
+      overall score and the verdict. The model does not get to write the number.</p>
+  </div>
+</div>
+<div class="grid cols-3">
+  <div class="panel">
+    <div class="mono faint" style="font-size:11px">STAGE 4</div>
+    <h3>Challenge</h3>
+    <p class="faint" style="font-size:13.5px;margin:0">A second pass looks for self-contradiction — a summary
+      that argues the opposite of its own score. What it finds is a triage signal, not a verdict.</p>
+  </div>
+  <div class="panel">
+    <div class="mono faint" style="font-size:11px">STAGE 5</div>
+    <h3>Review</h3>
+    <p class="faint" style="font-size:13.5px;margin:0">A person signs off field by field. The ledger records
+      who and when. Unreviewed fields are shown as unreviewed.</p>
+  </div>
+  <div class="panel">
+    <div class="mono faint" style="font-size:11px">STAGE 6</div>
+    <h3>Serve</h3>
+    <p class="faint" style="font-size:13.5px;margin:0">The record is published with its rule, its sources, its
+      run identifier and its review state attached.</p>
+  </div>
+</div>
+
+<h2>3. How to read a verdict</h2>
+<table>
+  <thead><tr><th>Verdict</th><th>Score band</th><th>What it means</th><th>What you do</th></tr></thead>
+  <tbody>
+  {% for v, (band, meaning, action) in meanings.items() %}
+    <tr>
+      <td><span class="chip {{ v }}">{{ v.replace('_',' ') }}</span></td>
+      <td class="mono faint">{{ band }}</td>
+      <td>{{ meaning }}</td>
+      <td class="faint">{{ action }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="faint" style="font-size:13px">
+  Three of those are <em>overrides</em>: they describe a state of the decision, not a point on the scale. An
+  override beats the number every time.
+</p>
+
+<h2>4. What actually makes this different</h2>
+<div class="grid cols-2">
+  <div class="panel">
+    <h3>The number is computed, not written</h3>
+    <p class="faint" style="font-size:13.5px;margin:6px 0 0">
+      Every figure carries a rule string naming the anchor, the dimension, the weight and how many sources
+      backed it. You can reconstruct the score from that string without trusting the model — or this code.</p>
+  </div>
+  <div class="panel">
+    <h3>A machine cannot decline a company</h3>
+    <p class="faint" style="font-size:13.5px;margin:6px 0 0">
+      A disqualifying finding needs a named verifier and a timestamp. Without one the record shows as
+      <span class="chip PENDING_VERIFICATION">pending</span> — never <span class="chip REJECTED">rejected</span>.</p>
+  </div>
+  <div class="panel">
+    <h3>Silence is not a zero</h3>
+    <p class="faint" style="font-size:13.5px;margin:6px 0 0">
+      A dimension with no cited evidence is refused a number rather than scored at zero, because "no evidence"
+      and "evidence of nothing" are different findings. Below 60% coverage, no score is published at all.</p>
+  </div>
+  <div class="panel">
+    <h3>Everything is traceable</h3>
+    <p class="faint" style="font-size:13.5px;margin:6px 0 0">
+      Each record carries its run, model, prompt version and cost, plus the review ledger and any corrections
+      made to it afterwards.</p>
+  </div>
+</div>
+
+<h2>5. What it deliberately does not do</h2>
+<p>
+  There is no gate that blocks publication while a warning flag is open. That was considered and rejected: the
+  checking pass gives different answers on identical input, so a gate keyed on it would make records flip in and
+  out of publication. Flags route work to a person; the person's sign-off is the evidence.
+  <a href="/failure-register">F10 in the failure register</a> records this as an open gap rather than a solved
+  problem.
+</p>
+<p>
+  The research stage is not implemented here. These ten records are fixtures, so the demo is free, instant and
+  reproducible — which is also the claim the system makes.
+</p>
+
+<h2>6. Where to start</h2>
+<div class="notice info">
+  <strong>Read these two side by side.</strong>
+  <a href="/c/CP-0004">CP-0004</a> has a confirmed sanctions match and <em>cannot</em> be rejected, because no
+  named person has verified it. <a href="/c/CP-0005">CP-0005</a> carries the same class of finding, verified by
+  a person, and <em>is</em> rejected — despite scoring 5.0 out of 10, which would otherwise read as moderate.
+</div>
+<p>
+  Then look at <a href="/c/CP-0010">CP-0010</a>, which is too thinly evidenced to score and publishes no number
+  at all, and <a href="/c/CP-0003">CP-0003</a>, where the checking pass catches a summary that argues against
+  its own score.
+</p>
+<p><a href="/">See all ten counterparties →</a></p>
+{% endblock %}

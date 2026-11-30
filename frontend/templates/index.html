@@ -3,45 +3,55 @@
 {% block title %}Counterparties — Evidence Layer{% endblock %}
 
 {% block content %}
-<h1>Counterparty assessments</h1>
+<h1>Third-party risk assessments</h1>
 <p class="lede">
-  Ten synthetic counterparties, assessed against a published anchor set. Every score carries the rule that
-  produced it, every claim cites a source document served by this application, and no adverse verdict can take
-  effect without a named human verifier.
+  Ten fictional companies assessed as third parties — a supplier, a processor, an outsourced provider. Each gets
+  a score, a verdict and a record you can inspect line by line. What matters is not the companies: it is that
+  <strong>every figure traces to a written rule and a source document</strong>, and that no machine can decline
+  a company on its own.
 </p>
 
-<div class="grid cols-4" style="margin-bottom:26px">
+<div class="notice info">
+  <strong>New here? <a href="/guide">Read the two-minute guide</a></strong> — what the five dimensions measure,
+  what the verdicts mean, and why some records carry no number.
+  <br>
+  Then open <a href="/c/CP-0004">CP-0004</a> and <a href="/c/CP-0005">CP-0005</a> side by side: the same class of
+  finding, opposite outcomes, and the only difference is a named human verifier.
+</div>
+
+<div class="grid cols-4" style="margin:26px 0">
   <div class="panel">
     <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Counterparties</div>
     <div class="score">{{ rows|length }}</div>
   </div>
   <div class="panel">
-    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Adverse verdicts</div>
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Declined</div>
     <div class="score">{{ rows|selectattr('verdict','equalto','REJECTED')|list|length }}</div>
-    <div class="faint" style="font-size:12px">each carries a named verifier</div>
+    <div class="faint" style="font-size:12px">each has a named verifier</div>
   </div>
   <div class="panel">
-    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Awaiting verification</div>
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Awaiting a reviewer</div>
     <div class="score">{{ rows|selectattr('verdict','equalto','PENDING_VERIFICATION')|list|length }}</div>
-    <div class="faint" style="font-size:12px">flagged, not rejected</div>
+    <div class="faint" style="font-size:12px">flagged, <em>not</em> declined</div>
   </div>
   <div class="panel">
-    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">With open flags</div>
-    <div class="score">{{ rows|selectattr('flags')|list|length }}</div>
-    <div class="faint" style="font-size:12px">triage signal, not a gate</div>
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Too thin to score</div>
+    <div class="score">{{ rows|selectattr('verdict','equalto','INDETERMINATE')|list|length }}</div>
+    <div class="faint" style="font-size:12px">no number published</div>
   </div>
 </div>
 
+<h2>The assessments</h2>
 <table>
   <thead>
     <tr>
       <th>Counterparty</th>
       <th>Jurisdiction</th>
       <th>Verdict</th>
-      <th class="num">Score</th>
-      <th class="num">Coverage</th>
-      <th>Review</th>
-      <th class="num">Flags</th>
+      <th class="num">Score <span class="faint" style="font-weight:400">/10</span></th>
+      <th class="num">Evidenced</th>
+      <th>Reviewed by a person</th>
+      <th class="num">Warnings</th>
     </tr>
   </thead>
   <tbody>
@@ -62,10 +72,33 @@
   </tbody>
 </table>
 
-<div class="notice info">
-  <strong>Why nothing is scored that cannot be sourced.</strong>
-  A dimension with no cited evidence is refused a number rather than scored at zero. Two records here show the
-  two outcomes: <a href="/c/CP-0010">CP-0010</a> falls below the coverage floor and is INDETERMINATE, while
-  <a href="/c/CP-0002">CP-0002</a> has one dimension refused and is scored on the rest, with the refusal visible.
+<h2>Reading the columns</h2>
+<div class="grid cols-2">
+  <div class="panel">
+    <div class="kv"><span class="k"><strong>Score</strong></span><span class="v" style="font-family:var(--sans);text-align:right;max-width:64%">Weighted average over the dimensions that carry evidence, computed in code from anchor choices. “—” means no number was published.</span></div>
+    <div class="kv"><span class="k"><strong>Evidenced</strong></span><span class="v" style="font-family:var(--sans);text-align:right;max-width:64%">How much of the weighted rubric actually has a cited source. Below 60% the record is not scored at all.</span></div>
+    <div class="kv"><span class="k"><strong>Reviewed by a person</strong></span><span class="v" style="font-family:var(--sans);text-align:right;max-width:64%">Attested means a named human signed off every dimension. Partial means some. Unreviewed means none.</span></div>
+    <div class="kv"><span class="k"><strong>Warnings</strong></span><span class="v" style="font-family:var(--sans);text-align:right;max-width:64%">Self-contradictions the checking pass raised. They route work to a person; they are not a gate.</span></div>
+  </div>
+  <div class="panel">
+    <table>
+      <thead><tr><th>Verdict</th><th>Meaning</th></tr></thead>
+      <tbody>
+      {% for v in ['LOW_RISK','MODERATE_RISK','ENHANCED_DUE_DILIGENCE','HIGH_RISK','PENDING_VERIFICATION','REJECTED','INDETERMINATE'] %}
+        {% set m = meanings[v] %}
+        <tr>
+          <td><span class="chip {{ v }}">{{ v.replace('_',' ') }}</span></td>
+          <td class="faint" style="font-size:12.5px">{{ m[1] }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="notice" style="margin-top:22px">
+  <strong>Every company here is fictional.</strong> Nothing on this site describes a real entity — a deliberate
+  constraint, because a system that publishes assessments of named parties should not be demonstrated on named
+  parties. All 26 source documents are served by this application, so every citation resolves.
 </div>
 {% endblock %}

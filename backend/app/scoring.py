@@ -28,6 +28,27 @@ VERDICT_BANDS = [
     (0.0, "HIGH_RISK"),
 ]
 
+# Plain-language meanings, used by the UI so the demo explains itself.
+# (band, what it means, what to do)
+VERDICT_MEANINGS = {
+    "LOW_RISK": ("8.0 – 10", "Assessed low risk on the evidence available.", "Standard monitoring."),
+    "MODERATE_RISK": ("5.0 – 7.9", "Acceptable, with weaknesses that need watching.",
+                      "Onboard with periodic review."),
+    "ENHANCED_DUE_DILIGENCE": ("2.5 – 4.9", "Material weaknesses in the record.",
+                               "Remediate or apply enhanced monitoring before onboarding."),
+    "HIGH_RISK": ("0 – 2.4", "Serious weaknesses across the assessed dimensions.",
+                  "Do not onboard without escalation."),
+    "REJECTED": ("override", "A disqualifying finding that a named human has verified.",
+                 "Decline. The verdict applies regardless of the score."),
+    "PENDING_VERIFICATION": ("override", "A disqualifying finding was raised but no named human has "
+                                         "verified it. It has NOT been treated as a rejection.",
+                             "Escalate to a named reviewer. The record cannot be declined on an "
+                             "automated finding."),
+    "INDETERMINATE": ("override", "Too little of the record carries evidence to score it responsibly. "
+                                  "No number is published.",
+                      "Obtain the missing evidence, then re-assess."),
+}
+
 
 def load_anchors(path: Path) -> dict:
     return json.loads(Path(path).read_text())

@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .scoring import ANCHOR_VERSION, MIN_COVERAGE, assess, load_anchors
+from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
 DATA = BASE / "data"
@@ -79,7 +79,19 @@ def index(request: Request):
     rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["legal_name"]))
     return templates.TemplateResponse(
         request, "index.html",
-        {"rows": rows, "state": STATE, "anchor_version": ANCHOR_VERSION},
+        {"rows": rows, "state": STATE, "anchor_version": ANCHOR_VERSION,
+         "meanings": VERDICT_MEANINGS, "dims": ANCHORS["dimensions"]},
+    )
+
+
+@app.get("/guide", response_class=HTMLResponse)
+def guide(request: Request):
+    """The orientation page: what this measures, and how to read a record."""
+    return templates.TemplateResponse(
+        request, "guide.html",
+        {"meanings": VERDICT_MEANINGS, "dims": ANCHORS["dimensions"],
+         "anchor_version": ANCHOR_VERSION, "state": STATE,
+         "disqualifiers": DISQUALIFIERS, "gate": gate_result()},
     )
 
 
