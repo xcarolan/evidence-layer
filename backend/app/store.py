@@ -177,6 +177,7 @@ def delete(cid: str) -> bool:
         if eid not in _fixture_evidence_ids:
             _evidence.pop(eid, None)
     _dq_overlay.pop(cid, None)
+    _review_overlay.pop(cid, None)
     persist()
     return True
 
