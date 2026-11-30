@@ -1,7 +1,7 @@
 # Evidence Layer
 
 A reference implementation of an auditable LLM pipeline: deterministic scoring, a fail-closed human gate on
-adverse findings, a measured review ledger, and a failure register with ten real incidents behind ten controls.
+adverse findings, a measured review ledger, and a failure register with ten real incidents behind eleven controls.
 
 It runs on synthetic third-party risk assessments. No model is called, no API key is required, and every
 published figure is reproducible from the fixtures in this repository.
@@ -60,7 +60,7 @@ carry the argument:
 | [`/c/CP-0010`](http://127.0.0.1:8080/c/CP-0010) | Below the coverage floor, so no number is published at all |
 | [`/c/CP-0002`](http://127.0.0.1:8080/c/CP-0002) | One dimension refused for lack of a source, the record scored on the rest |
 | [`/controls`](http://127.0.0.1:8080/controls) | The regression gate, live coverage figures, and the control set with its known limits |
-| [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, ten controls, two still open |
+| [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, eleven controls, two still open |
 | [`/corrections`](http://127.0.0.1:8080/corrections) | A correction that names what was wrong and who changed it |
 | [`/admin`](http://127.0.0.1:8080/admin) | **The operator console.** Pick a spec, run it, and watch six stages execute server-side; the new record appears on the list |
 
@@ -127,7 +127,7 @@ backend/
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
   app/main.py             FastAPI: 8 pages, 13 API routes
-  tests/                  89 tests
+  tests/                  91 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
@@ -171,9 +171,9 @@ export ANTHROPIC_API_KEY=...       # direct, no cost reported
 export EVIDENCE_MODEL=anthropic/claude-sonnet-4.6   # optional
 ```
 
-You supply the evidence. Nothing is fetched from the web, the research stage says so explicitly, and the
+You supply the evidence. By default Sherlock performs no retrieval — it says so explicitly — and the
 model may only cite the document identifiers it was given — a proposal that invents a source is rejected and
-re-asked once, then refused. The aggregate is still computed in code, and the fail-closed gate still applies:
+re-asked once, then refused. Set `research=true` when creating the entity to let Sherlock web-search and query the registries instead. The aggregate is still computed in code, and the fail-closed gate still applies:
 in testing, a well-documented counterparty came back `INDETERMINATE` because no adverse-media evidence was
 supplied for the highest-weighted dimension. Refusing to score silence is the point.
 
@@ -193,8 +193,10 @@ CP-0002 outside ±0.3, both the test and the page fail.
 
 ## What this does not implement
 
-- The research stage. Records are fixtures, not extracted from documents; the pipeline that produced them is
-  the reference deployment, not this repository.
+- Live-researched fixtures. The ten shipped records are authored fixtures, not the output of a live research
+  run — the demo stays reproducible with no keys or network. The research stage itself is implemented (registries
+  plus Sherlock web search, see "Where evidence comes from") and runs when a record is driven from `/admin` with
+  the relevant keys.
 - Persistence. State is in memory and the fixtures are read-only, so a restart resets the kill switch.
 - A deterministic validator. C4's non-reproducibility is disclosed rather than solved; making it deterministic
   (temperature 0, fixed seed, stable ordering) and re-measuring is open work.
