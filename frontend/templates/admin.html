@@ -87,8 +87,8 @@ Beneficial owners: two natural persons disclosed." style="width:100%;padding:10p
 
 <h2>Jobs</h2>
 <table id="jobs">
-  <thead><tr><th>Job</th><th>Counterparty</th><th>Status</th><th>Verdict</th><th class="num">Score</th><th>Record</th></tr></thead>
-  <tbody><tr><td colspan="6" class="faint">no jobs yet</td></tr></tbody>
+  <thead><tr><th>Job</th><th>Counterparty</th><th>Status</th><th>Verdict</th><th class="num">Score</th><th>Record</th><th></th></tr></thead>
+  <tbody><tr><td colspan="7" class="faint">no jobs yet</td></tr></tbody>
 </table>
 
 <p class="faint" style="font-size:12.5px;margin-top:16px">
@@ -155,19 +155,57 @@ async function run(specId) {
   refresh();
 }
 
+let JOBS = [];
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
 async function refresh() {
   const r = await fetch('/api/admin/jobs');
   const {jobs} = await r.json();
+  JOBS = jobs;
   const tb = document.querySelector('#jobs tbody');
-  if (!jobs.length) { tb.innerHTML = '<tr><td colspan="6" class="faint">no jobs yet</td></tr>'; return; }
-  tb.innerHTML = jobs.map(j => '<tr>'
-    + '<td class="mono">' + j.id + '</td>'
-    + '<td>' + j.legal_name + '</td>'
-    + '<td class="mono faint">' + j.status + '</td>'
-    + '<td>' + (j.verdict ? chip(j.verdict) : '—') + '</td>'
-    + '<td class="num">' + (j.score === null || j.score === undefined ? '—' : j.score.toFixed(2)) + '</td>'
-    + '<td>' + (j.record_id ? '<a href="/c/' + j.record_id + '">' + j.record_id + '</a>' : '—') + '</td>'
-    + '</tr>').join('');
+  if (!jobs.length) { tb.innerHTML = '<tr><td colspan="7" class="faint">no jobs yet</td></tr>'; return; }
+  tb.innerHTML = jobs.map(j => {
+    const active = j.status === 'running' || j.status === 'queued';
+    return '<tr>'
+      + '<td class="mono">' + esc(j.id) + '</td>'
+      + '<td>' + esc(j.legal_name) + '</td>'
+      + '<td class="mono faint">' + esc(j.status) + '</td>'
+      + '<td>' + (j.verdict ? chip(j.verdict) : '—') + '</td>'
+      + '<td class="num">' + (j.score === null || j.score === undefined ? '—' : j.score.toFixed(2)) + '</td>'
+      + '<td>' + (j.record_id ? '<a href="/c/' + esc(j.record_id) + '">' + esc(j.record_id) + '</a>' : '—') + '</td>'
+      + '<td class="num" style="white-space:nowrap">'
+      + '<button class="job-log" data-job="' + esc(j.id) + '" style="padding:4px 10px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">log</button>'
+      + (active ? ' <button class="job-step" data-job="' + esc(j.id) + '" style="padding:4px 10px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">step →</button>' : '')
+      + '</td></tr>'
+      + '<tr class="job-detail" data-job="' + esc(j.id) + '" style="display:none"><td colspan="7"><div class="job-events" style="padding:6px 0"></div></td></tr>';
+  }).join('');
+  tb.querySelectorAll('button.job-log').forEach(b => b.addEventListener('click', () => toggleLog(b.dataset.job)));
+  tb.querySelectorAll('button.job-step').forEach(b => b.addEventListener('click', () => stepJob(b.dataset.job)));
+}
+
+function toggleLog(jobId) {
+  const detail = document.querySelector('tr.job-detail[data-job="' + CSS.escape(jobId) + '"]');
+  const job = JOBS.find(j => j.id === jobId);
+  if (!detail || !job) return;
+  if (detail.style.display === 'none') {
+    detail.style.display = '';
+    detail.querySelector('.job-events').innerHTML = (job.events || []).map(e => {
+      const border = e.ok ? 'var(--rule)' : 'var(--warn)';
+      return '<div style="border-left:3px solid ' + border + ';padding:6px 0 6px 10px;margin-bottom:6px">'
+        + '<div class="mono faint" style="font-size:11px">' + esc(e.stage).toUpperCase() + ' · ' + esc((e.at || '').slice(11, 19)) + '</div>'
+        + '<div>' + esc(e.label) + '</div>'
+        + '<div class="faint" style="font-size:13px">' + esc(e.detail) + '</div></div>';
+    }).join('') || '<div class="faint">no events yet</div>';
+  } else {
+    detail.style.display = 'none';
+  }
+}
+
+async function stepJob(jobId) {
+  const r = await fetch('/api/admin/jobs/' + jobId + '/step', {method: 'POST', headers: headers()});
+  if (r.status === 403) { alert('Set the admin key first.'); return; }
+  if (!r.ok) { alert('step failed: ' + r.status + ' ' + (await r.text()).slice(0, 120)); return; }
+  refresh();
 }
 
 async function resetDemo() {
