@@ -58,6 +58,26 @@ def test_an_out_of_range_score_is_refused():
     assert any("integer -2..2" in p for p in problems)
 
 
+def test_a_summary_admitting_absence_cannot_carry_a_score():
+    """The Luthor failure: score 0 on an anchor that meant 'no data'."""
+    bad = good()
+    bad["dimensions"]["financial_stability"]["score"] = 0
+    bad["dimensions"]["financial_stability"]["summary"] = (
+        "No financial statements or audit opinions have been provided."
+    )
+    problems = llm._validate(bad["dimensions"], ANCHORS, ALLOWED)
+    assert any("must be null" in p for p in problems)
+
+
+def test_a_normally_worded_zero_is_accepted():
+    ok = good()
+    ok["dimensions"]["ownership_transparency"]["score"] = 0
+    ok["dimensions"]["ownership_transparency"]["summary"] = (
+        "Some holders are identified but the chain above them is not fully traceable."
+    )
+    assert llm._validate(ok["dimensions"], ANCHORS, ALLOWED) == []
+
+
 def test_null_with_no_sources_is_allowed():
     """Refusing to score is always permitted; that is the whole point."""
     ok = good()

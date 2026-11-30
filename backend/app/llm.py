@@ -36,8 +36,12 @@ evidence does not support any anchor.
 Rules you must follow:
 - Cite ONLY evidence IDs that appear in the supplied bundle. Inventing an identifier, or
   naming a document that was not supplied, invalidates the whole response.
-- A dimension with no relevant evidence gets score null. Do not guess, and do not use 0
-  to mean "unknown" — 0 is a real anchor and means "mixed or unavailable evidence".
+- Cite only evidence that actually addresses the dimension. Do not attach an unrelated
+  document to a score just to satisfy the "must cite something" rule.
+- A dimension the bundle does not address gets score null. Null is the correct and
+  expected answer for an uncovered dimension — it is not a failure to answer.
+- Never use 0 to mean "unknown". A 0 anchors a middling assessment of evidence you
+  actually have. If you do not have the evidence, the answer is null, not 0.
 - The summary must justify the anchor you chose. If the evidence contradicts the anchor,
   choose the anchor the evidence supports, not the one that reads better.
 - confidence is one of: high, medium, low.
@@ -223,4 +227,18 @@ def _validate(dims: dict, anchors: dict, allowed: set[str]) -> list[str]:
             problems.append(f"{dim}: cites unidentified evidence {unknown}")
         if score is not None and not sources:
             problems.append(f"{dim}: has a score but cites no evidence")
+        # A summary that admits the evidence is absent cannot carry a number. This is the
+        # failure mode that produced a MODERATE_RISK verdict for a company whose finances
+        # were never disclosed: score 0 on an anchor that meant "no data".
+        if score is not None:
+            text = (d.get("summary") or "").lower()
+            absence = ("no evidence", "not provided", "insufficient evidence", "no financial statements",
+                       "results unavailable", "not determinable from available records",
+                       "no screening performed", "nothing documented", "no attestation available")
+            hit = next((m for m in absence if m in text), None)
+            if hit:
+                problems.append(
+                    f"{dim}: summary says '{hit}' yet carries a score — an absent-evidence "
+                    f"dimension must be null, not a number"
+                )
     return problems

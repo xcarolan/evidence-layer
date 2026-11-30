@@ -1,5 +1,5 @@
 {
-  "version": "anchor-v1.2",
+  "version": "anchor-v1.3",
   "ratified": "2026-10-02",
   "dimensions": {
     "financial_stability": {
@@ -8,7 +8,7 @@
       "anchors": {
         "-2": "Insolvent, in administration, or audit opinion withdrawn",
         "-1": "Material going-concern doubt disclosed; covenant breach in last 12 months",
-        "0": "No financial disclosure available, or disclosure too stale to assess",
+        "0": "Mixed financial signals \u2014 some headroom, but a qualifying concern such as thin disclosure, a covenant close to its limit, or a declining margin",
         "1": "Clean going-concern basis; no covenant breach; adequate headroom",
         "2": "Clean opinion, improving margins, headroom above sector median"
       }
@@ -19,7 +19,7 @@
       "anchors": {
         "-2": "Named on a sanctions list, or adverse finding on a predicate offence",
         "-1": "Credible adverse media on financial crime with no resolution",
-        "0": "No screening performed, or results unavailable",
+        "0": "Screened against consolidated lists, but with an unresolved item \u2014 a potential match pending adjudication, or partial list coverage",
         "1": "Screened against consolidated lists; no unresolved matches",
         "2": "Screened, no matches, plus evidence of an independent compliance programme"
       }
@@ -30,7 +30,7 @@
       "anchors": {
         "-2": "Undisclosed breach of customer data, or no lawful basis for processing",
         "-1": "Breach disclosed with incomplete remediation; controls untested",
-        "0": "No attestation available",
+        "0": "Controls asserted but not independently attested \u2014 self-declared, or the attestation has lapsed",
         "1": "Current independent attestation covering the relevant controls",
         "2": "Current attestation plus a published incident-response test result"
       }
@@ -41,7 +41,7 @@
       "anchors": {
         "-2": "Ownership structure deliberately obscured across multiple jurisdictions",
         "-1": "Beneficial owners undisclosed at the register, or nominee arrangements",
-        "0": "Ownership not determinable from available records",
+        "0": "Ownership partially disclosed \u2014 some holders identified, structure not fully traceable from the records supplied",
         "1": "Beneficial owners disclosed and consistent with the register",
         "2": "Disclosed, verified against register, and no change in 24 months"
       }
@@ -52,10 +52,11 @@
       "anchors": {
         "-2": "No continuity plan; single-site dependency on critical service",
         "-1": "Plan exists but untested; concentration undisclosed",
-        "0": "Nothing documented",
+        "0": "Continuity arrangements described but unverified \u2014 no test evidence either way",
         "1": "Tested continuity plan; concentration disclosed and bounded",
         "2": "Tested plan with evidenced recovery objectives met in the last cycle"
       }
     }
-  }
+  },
+  "notes": "Zero is a real anchor meaning the evidence supports a middling assessment. It must never mean 'no data'. A dimension with no evidence addressing it scores null and is excluded from coverage \u2014 that rule is enforced in code, not left to the model's judgement."
 }

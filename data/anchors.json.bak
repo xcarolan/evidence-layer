@@ -1,0 +1,61 @@
+{
+  "version": "anchor-v1.2",
+  "ratified": "2026-10-02",
+  "dimensions": {
+    "financial_stability": {
+      "weight": 3,
+      "label": "Financial stability",
+      "anchors": {
+        "-2": "Insolvent, in administration, or audit opinion withdrawn",
+        "-1": "Material going-concern doubt disclosed; covenant breach in last 12 months",
+        "0": "No financial disclosure available, or disclosure too stale to assess",
+        "1": "Clean going-concern basis; no covenant breach; adequate headroom",
+        "2": "Clean opinion, improving margins, headroom above sector median"
+      }
+    },
+    "sanctions_adverse_media": {
+      "weight": 4,
+      "label": "Sanctions and adverse media",
+      "anchors": {
+        "-2": "Named on a sanctions list, or adverse finding on a predicate offence",
+        "-1": "Credible adverse media on financial crime with no resolution",
+        "0": "No screening performed, or results unavailable",
+        "1": "Screened against consolidated lists; no unresolved matches",
+        "2": "Screened, no matches, plus evidence of an independent compliance programme"
+      }
+    },
+    "data_protection": {
+      "weight": 2,
+      "label": "Data protection and security",
+      "anchors": {
+        "-2": "Undisclosed breach of customer data, or no lawful basis for processing",
+        "-1": "Breach disclosed with incomplete remediation; controls untested",
+        "0": "No attestation available",
+        "1": "Current independent attestation covering the relevant controls",
+        "2": "Current attestation plus a published incident-response test result"
+      }
+    },
+    "ownership_transparency": {
+      "weight": 2,
+      "label": "Beneficial ownership transparency",
+      "anchors": {
+        "-2": "Ownership structure deliberately obscured across multiple jurisdictions",
+        "-1": "Beneficial owners undisclosed at the register, or nominee arrangements",
+        "0": "Ownership not determinable from available records",
+        "1": "Beneficial owners disclosed and consistent with the register",
+        "2": "Disclosed, verified against register, and no change in 24 months"
+      }
+    },
+    "operational_resilience": {
+      "weight": 1,
+      "label": "Operational resilience",
+      "anchors": {
+        "-2": "No continuity plan; single-site dependency on critical service",
+        "-1": "Plan exists but untested; concentration undisclosed",
+        "0": "Nothing documented",
+        "1": "Tested continuity plan; concentration disclosed and bounded",
+        "2": "Tested plan with evidenced recovery objectives met in the last cycle"
+      }
+    }
+  }
+}

@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-ANCHOR_VERSION = "anchor-v1.2"
+ANCHOR_VERSION = "anchor-v1.3"
 
 # A dimension contributes to the overall only if it carries evidence. Below this
 # share of the total weight the record is INDETERMINATE rather than scored on a
