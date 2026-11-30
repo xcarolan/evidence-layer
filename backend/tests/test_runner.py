@@ -174,3 +174,25 @@ def test_console_page_renders():
     assert "Pipeline console" in r.text
     for s in runner.SPECS:
         assert s["id"] in r.text
+
+
+def test_research_requested_in_replay_mode_fails_clearly():
+    # The provider key is scrubbed in tests, so a runtime spec runs in replay mode.
+    # Research is live-only: asking for it in replay must fail loudly, not return 0 docs.
+    s = runner.create_spec({"legal_name": "Acme Inc", "jurisdiction": "US"}, research=True)
+    job = runner.create_job(s["id"])
+    assert job["mode"] == "replay"
+    result = runner.step(job["id"])
+    assert result["done"] is True
+    assert result["job"]["status"] == "failed"
+    assert "replay mode" in result["event"]["detail"]
+
+
+def test_delete_spec_removes_only_runtime_specs():
+    s = runner.create_spec({"legal_name": "Acme Inc"}, research=True)
+    assert runner.spec(s["id"]) is not None
+    assert runner.delete_spec(s["id"]) is True
+    assert runner.spec(s["id"]) is None
+    # fixture specs are not deletable
+    assert runner.delete_spec("SPEC-01") is False
+    assert runner.spec("SPEC-01") is not None

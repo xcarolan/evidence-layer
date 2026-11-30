@@ -216,3 +216,28 @@ def test_kill_switch_records_the_decision(client):
     assert log[-1]["reason"] == "legal review"
     # put it back so other tests see the default state
     client.post("/api/suspend", json={"suspended": False}, headers={"X-Admin-Key": KEY})
+
+
+def test_delete_spec_route(client):
+    from app import runner
+    s = runner.create_spec({"legal_name": "Acme Inc"}, research=True)
+    r = client.delete(f"/api/admin/specs/{s['id']}", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert runner.spec(s["id"]) is None
+    # a fixture spec is not deletable
+    r = client.delete("/api/admin/specs/SPEC-01", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 404
+    # no key -> 403
+    r = client.delete("/api/admin/specs/SPEC-01")
+    assert r.status_code == 403
+
+
+def test_delete_counterparty_route(client):
+    store.add_evidence({"id": "EV-X1", "title": "t", "kind": "attestation", "body": "x"})
+    store.add({"id": "CP-X1", "legal_name": "X Corp", "document_ids": ["EV-X1"]})
+    r = client.delete("/api/admin/counterparties/CP-X1", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert store.get("CP-X1") is None
+    # a fixture counterparty is not deletable
+    r = client.delete("/api/admin/counterparties/CP-0001", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 404

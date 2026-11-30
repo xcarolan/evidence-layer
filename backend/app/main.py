@@ -401,6 +401,22 @@ def admin_create_entity(payload: dict):
     return spec
 
 
+@app.delete("/api/admin/specs/{spec_id}", dependencies=[Depends(require_admin)])
+def admin_delete_spec(spec_id: str):
+    """Remove a runtime spec from the console. Fixture specs are not deletable."""
+    if not runner.delete_spec(spec_id):
+        raise HTTPException(404, "No such runtime spec (fixtures are not deletable)")
+    return {"status": "deleted", "spec_id": spec_id}
+
+
+@app.delete("/api/admin/counterparties/{cid}", dependencies=[Depends(require_admin)])
+def admin_delete_counterparty(cid: str):
+    """Remove a runtime counterparty and its evidence. Fixtures are not deletable."""
+    if not store.delete(cid):
+        raise HTTPException(404, "No such runtime counterparty (fixtures are not deletable)")
+    return {"status": "deleted", "counterparty": cid}
+
+
 @app.post("/api/admin/jobs/{job_id}/step", dependencies=[Depends(require_admin)])
 def admin_step(job_id: str):
     """Advance a job by exactly one stage and return the event it produced."""

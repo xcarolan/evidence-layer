@@ -50,6 +50,15 @@ def spec(spec_id: str) -> dict | None:
     return next((s for s in SPECS if s["id"] == spec_id), None)
 
 
+def delete_spec(spec_id: str) -> bool:
+    """Remove a runtime spec. Fixture specs (from specs.json) are not deletable."""
+    s = spec(spec_id)
+    if not s or not s.get("live"):
+        return False
+    SPECS[:] = [x for x in SPECS if x["id"] != spec_id]
+    return True
+
+
 def _next_id() -> str:
     ids = [cid for cid in store.all_records() if cid.startswith("CP-")]
     nums = [int(c.split("-")[1]) for c in ids if c.split("-")[1].isdigit()]
@@ -117,7 +126,7 @@ def create_spec(entity: dict, documents: list[dict] | None = None,
     spec_dict = {
         "id": f"SPEC-{uuid.uuid4().hex[:6].upper()}",
         "legal_name": entity["legal_name"].strip(),
-        "jurisdiction": (entity.get("jurisdiction") or "").strip() or "—",
+        "jurisdiction": (entity.get("jurisdiction") or "").strip(),
         "registration": (entity.get("registration") or "").strip() or "—",
         "sector": (entity.get("sector") or "").strip() or "—",
         "tier": entity.get("tier") or "T2_STANDARD",
@@ -158,6 +167,16 @@ def step(job_id: str) -> dict:
 
     if stage == "research":
         cited = sorted({e for d in s["dimensions"].values() for e in d.get("sources", [])})
+        if s.get("research") and job["mode"] != "live":
+            # Research is live-only. In replay mode it is silently dropped today, which
+            # reads as "0 documents"; fail loud instead of pretending nothing was asked.
+            job["status"] = "failed"
+            return {"job": job,
+                    "event": _event(job, stage,
+                                    "research requested but the server is in replay mode — set "
+                                    "OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) and TAVILY_API_KEY, "
+                                    "then restart", ok=False),
+                    "done": True}
         if job["mode"] == "live" and s.get("research"):
             if not researcher.available():
                 job["status"] = "failed"

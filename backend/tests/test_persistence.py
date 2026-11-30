@@ -130,3 +130,16 @@ def test_kill_switch_state_survives_restart(monkeypatch, tmp_path):
     finally:
         main.STATE.clear()
         main.STATE.update(saved)
+
+
+def test_store_delete_removes_runtime_record_and_its_evidence():
+    store.add_evidence({"id": "EV-X1", "title": "t", "kind": "attestation", "body": "x"})
+    store.add({"id": "CP-X1", "legal_name": "X Corp", "document_ids": ["EV-X1"]})
+    assert store.get("CP-X1") is not None
+    assert store.evidence("EV-X1") is not None
+    assert store.delete("CP-X1") is True
+    assert store.get("CP-X1") is None
+    assert store.evidence("EV-X1") is None
+    # a fixture record is read-only
+    assert store.delete("CP-0001") is False
+    assert store.get("CP-0001") is not None

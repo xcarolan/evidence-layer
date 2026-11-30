@@ -147,6 +147,21 @@ def set_disqualifiers(cid: str, candidates: list[dict]) -> dict | None:
     return get(cid)
 
 
+def delete(cid: str) -> bool:
+    """Remove a runtime record and its evidence. Fixtures are read-only; only the runtime
+    delta can be deleted. Returns True when a runtime record was removed."""
+    all_records()
+    if cid not in _records or cid in _fixture_record_ids:
+        return False
+    rec = _records.pop(cid)
+    for eid in rec.get("document_ids", []):
+        if eid not in _fixture_evidence_ids:
+            _evidence.pop(eid, None)
+    _dq_overlay.pop(cid, None)
+    persist()
+    return True
+
+
 def reset() -> None:
     """Return to the seeded fixtures, drop corrections, and clear the runtime delta."""
     load()
