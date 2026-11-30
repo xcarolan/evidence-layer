@@ -16,6 +16,9 @@
     <span class="chip {{ a.verdict }}">{{ a.verdict.replace('_',' ') }}</span>
     <div class="score" style="margin-top:8px">{{ '%.2f'|format(a.overall_score) if a.overall_score is not none else '—' }}<span class="faint" style="font-size:14px"> /10</span></div>
     <div class="faint mono" style="font-size:11.5px">{{ a.verdict_reason }}</div>
+    {% if deletable %}
+    <button data-cid="{{ a.counterparty }}" data-name="{{ a.legal_name }}" onclick="deleteCounterparty(this)" style="margin-top:10px;padding:6px 12px;border:1px solid var(--rule);border-radius:4px;background:#fff;color:var(--bad);cursor:pointer">Delete this counterparty</button>
+    {% endif %}
   </div>
 </div>
 

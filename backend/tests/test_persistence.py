@@ -160,3 +160,8 @@ def test_verify_disqualifier_records_a_named_verifier():
     rec = store.verify_disqualifier("CP-0002", 0, "s.tester")
     assert rec["disqualifier_candidates"][0]["verified_by"] == "s.tester"
     assert rec["disqualifier_candidates"][0]["verified_at"] is not None
+
+def test_is_fixture_distinguishes_runtime_records():
+    assert store.is_fixture("CP-0001") is True
+    store.add({"id": "CP-X9", "legal_name": "Runtime X", "document_ids": []})
+    assert store.is_fixture("CP-X9") is False

@@ -195,6 +195,8 @@ def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
 def index(request: Request):
     """The register. Shows every counterparty with its verdict, score and coverage."""
     rows = public_assessments()
+    for r in rows:
+        r["deletable"] = not store.is_fixture(r["counterparty"])
     order = {
         "SUSPENDED": 0, "REJECTED": 1, "PENDING_VERIFICATION": 2, "INDETERMINATE": 3,
         "HIGH_RISK": 4, "ENHANCED_DUE_DILIGENCE": 5, "MODERATE_RISK": 6, "LOW_RISK": 7,
@@ -231,6 +233,7 @@ def record_page(request: Request, cid: str):
         request, "record.html",
         {
             "rec": rec, "a": a, "state": STATE, "anchor_version": ANCHOR_VERSION,
+            "deletable": not store.is_fixture(cid),
             "evidence": {eid: load_evidence(eid) for eid in ids},
         },
     )

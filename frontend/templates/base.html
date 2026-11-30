@@ -34,5 +34,18 @@
     <span class="mono">{{ anchor_version }}</span>
   </footer>
 </main>
+<script>
+async function deleteCounterparty(btn) {
+  const cid = btn.dataset.cid;
+  const name = btn.dataset.name || cid;
+  const key = sessionStorage.getItem('evidence-layer-key') || '';
+  if (!key) { alert('Set the admin key in the Console first.'); return; }
+  if (!confirm('Delete ' + name + ' (' + cid + ')? This cannot be undone.')) return;
+  const r = await fetch('/api/admin/counterparties/' + cid, {method: 'DELETE', headers: {'X-Admin-Key': key}});
+  if (r.status === 403) { alert('Wrong admin key — set it in the Console first.'); return; }
+  if (!r.ok) { alert('Delete failed: ' + r.status + ' ' + (await r.text()).slice(0, 120)); return; }
+  window.location.href = '/';
+}
+</script>
 </body>
 </html>

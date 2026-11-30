@@ -116,6 +116,12 @@ def get(cid: str) -> dict | None:
     return all_records().get(cid)
 
 
+def is_fixture(cid: str) -> bool:
+    """True when the id is a seeded fixture (read-only); False for runtime records."""
+    all_records()
+    return cid in _fixture_record_ids
+
+
 def evidence(eid: str) -> dict | None:
     """One evidence document by id, or None."""
     if not _evidence:
