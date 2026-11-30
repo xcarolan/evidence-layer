@@ -123,3 +123,16 @@ def test_every_fixture_kind_is_in_the_canonical_vocabulary():
     for p in (ROOT / "data" / "evidence").glob("*.json"):
         doc = json.loads(p.read_text())
         assert doc["kind"] in (requires | non_scoring), (p.stem, doc["kind"])
+
+
+def test_every_citation_matches_its_dimensions_vocabulary():
+    """A document cited for a dimension must carry a class that dimension accepts —
+    the sibling trap to the two-vocabularies bug, where a doc is cited for a
+    dimension it cannot satisfy."""
+    evidence = {p.stem: json.loads(p.read_text())
+                for p in (ROOT / "data" / "evidence").glob("*.json")}
+    for cid, rec in RECORDS.items():
+        for dim, dd in rec["dimensions"].items():
+            required = set(ANCHORS["dimensions"][dim].get("requires") or [])
+            for eid in dd.get("sources", []):
+                assert evidence[eid]["kind"] in required, (cid, dim, eid, evidence[eid]["kind"])

@@ -12,7 +12,7 @@
       "confidence": "high",
       "summary": "Going concern confirmed. Revenue concentration on two mandates representing 61% of fee income, disclosed and bounded.",
       "sources": [
-        "EV-1008"
+        "EV-1023"
       ],
       "no_evidence": false
     },
@@ -40,7 +40,6 @@
       "summary": "Ownership disclosed as a four-tier structure ending in a jurisdiction without public disclosure, with no natural persons named at any register in the chain. Associates reviewed this arrangement and confirmed the structure was established to prevent identification of the ultimate owner.",
       "sources": [
         "EV-1011",
-        "EV-1012",
         "EV-1013"
       ],
       "no_evidence": false

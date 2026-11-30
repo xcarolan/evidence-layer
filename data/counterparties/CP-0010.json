@@ -26,7 +26,7 @@
     "data_protection": {
       "score": 0,
       "confidence": "low",
-      "summary": "A data processing agreement is executed but no attestation or test evidence exists.",
+      "summary": "A data processing agreement is executed, but no independent security assessment or test evidence exists.",
       "sources": [
         "EV-1024"
       ],

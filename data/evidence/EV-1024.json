@@ -3,6 +3,6 @@
   "title": "Data processing agreement",
   "issuer": "Tessellate Cloud Ltd",
   "date": "2026-01-12",
-  "kind": "service_contract",
+  "kind": "attestation",
   "body": "Standard contractual clauses executed. Sub-processor list provided. Sub-processor changes require 30 days' notice. No audit right granted to the counterparty."
 }

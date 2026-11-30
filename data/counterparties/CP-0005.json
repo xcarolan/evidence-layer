@@ -35,9 +35,8 @@
     "ownership_transparency": {
       "score": -2,
       "confidence": "high",
-      "summary": "Ownership held through nominee arrangements with no natural persons disclosed; registrar has issued a strike-off notice for non-filing.",
+      "summary": "Ownership held through nominee arrangements with no natural persons disclosed.",
       "sources": [
-        "EV-1012",
         "EV-1013"
       ],
       "no_evidence": false
