@@ -21,8 +21,36 @@
   <div class="faint mono" style="font-size:11.5px;margin-top:8px" id="keystate">no key set</div>
 </div>
 
+<h2>Add a counterparty</h2>
+<div class="panel">
+  <p class="faint" style="font-size:13px;margin:0 0 12px">
+    Supply the documents yourself. The model may only cite what you paste here, so an invented source is
+    rejected before it can reach a record. Separate documents with a line containing three dashes; the first
+    line of each block becomes its title.
+  </p>
+  <div class="grid cols-3" style="margin-bottom:10px">
+    <input id="e_name" placeholder="Legal name" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
+    <input id="e_jur" placeholder="Jurisdiction (e.g. GB)" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
+    <input id="e_sector" placeholder="Sector" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
+  </div>
+  <textarea id="e_docs" rows="7" placeholder="Audited financial statements FY2025
+Unqualified opinion. Net margin 11.4%...
+---
+Companies House register extract
+Beneficial owners: two natural persons..." style="width:100%;padding:10px;border:1px solid var(--rule);border-radius:4px;font-family:var(--mono);font-size:12.5px"></textarea>
+  <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
+    <button id="addrun" style="padding:7px 16px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer;font-weight:600">Add and run →</button>
+    <span class="faint" style="font-size:12.5px" id="modelinfo">checking provider…</span>
+  </div>
+  <div class="notice warn" style="margin:12px 0 0;font-size:12.5px">
+    <strong>If this assesses a real company:</strong> it is a working assessment aid, not a published rating.
+    Model output can be wrong, and it is not reproducible run to run. Do not publish or circulate an assessment
+    of a named entity without a human review and sign-off.
+  </div>
+</div>
+
 <h2>Specifications</h2>
-<table>
+<table id="specs">
   <thead><tr><th>Spec</th><th>Counterparty</th><th>Jurisdiction</th><th>Sector</th><th></th></tr></thead>
   <tbody>
   {% for s in specs %}
@@ -141,9 +169,61 @@ async function resetDemo() {
   refresh();
 }
 
+async function addAndRun() {
+  const name = document.getElementById('e_name').value.trim();
+  const raw = document.getElementById('e_docs').value.trim();
+  if (!name) { alert('Legal name is required.'); return; }
+  if (!raw) { alert('Paste at least one document.'); return; }
+  if (!key()) { alert('Set the admin key first.'); return; }
+
+  const blocks = raw.split(/\n\s*---\s*\n/).map(b => b.trim()).filter(Boolean);
+  const documents = blocks.map(b => {
+    const lines = b.split('\n');
+    const title = (lines[0] || 'Document').slice(0, 140);
+    const body = lines.slice(1).join('\n').trim() || title;
+    return {title: title, body: body, issuer: 'supplied', kind: 'supplied'};
+  });
+
+  const r = await fetch('/api/admin/entities', {
+    method: 'POST', headers: headers(),
+    body: JSON.stringify({
+      entity: {
+        legal_name: name,
+        jurisdiction: document.getElementById('e_jur').value.trim(),
+        sector: document.getElementById('e_sector').value.trim()
+      },
+      documents: documents
+    })
+  });
+  if (!r.ok) { alert('Could not add: ' + r.status + ' ' + (await r.text()).slice(0, 200)); return; }
+  const spec = await r.json();
+  addSpecRow(spec);
+  run(spec.id);
+}
+
+function addSpecRow(spec) {
+  const tb = document.querySelector('#specs tbody');
+  const tr = document.createElement('tr');
+  tr.innerHTML = '<td class="mono">' + spec.id + '</td>'
+    + '<td>' + spec.legal_name + ' <span class="chip flag-medium">live</span></td>'
+    + '<td class="mono">' + (spec.jurisdiction || '—') + '</td>'
+    + '<td class="faint">' + (spec.sector || '—') + '</td>'
+    + '<td class="num"><button class="run" data-spec="' + spec.id + '" style="padding:5px 12px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">Run →</button></td>';
+  tb.insertBefore(tr, tb.firstChild);
+  tr.querySelector('button.run').addEventListener('click', () => run(spec.id));
+}
+
 document.querySelectorAll('button.run').forEach(b => {
   b.addEventListener('click', () => run(b.dataset.spec));
 });
+document.getElementById('addrun').addEventListener('click', addAndRun);
+
+fetch('/api/admin/specs').then(r => r.json()).then(d => {
+  document.getElementById('modelinfo').textContent = d.live_available
+    ? 'live mode · ' + d.model + ' · proposals are real model calls, and are not reproducible run to run'
+    : 'replay mode · set ANTHROPIC_API_KEY to enable live proposals';
+});
+
 if (key()) stateEl().textContent = 'key set (' + key().slice(0,4) + '…)';
 refresh();
 {% endraw %}

@@ -1,18 +1,5 @@
-# Python
-__pycache__/
-*.py[cod]
 .venv/
-venv/
+__pycache__/
 .pytest_cache/
-.ruff_cache/
-
-# Node (none here yet, but keep the tree clean if a build is added)
-node_modules/
-dist/
-
-# OS
-.DS_Store
-
-# Local
+*.pyc
 .env
-*.log

@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import store
+from . import llm
 from .scoring import ANCHOR_VERSION, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
@@ -49,25 +50,72 @@ def _next_id() -> str:
 
 
 # ── jobs ─────────────────────────────────────────────────────────────────────
-def create_job(spec_id: str, actor: str = "operator") -> dict:
+def create_job(spec_id: str, actor: str = "operator", mode: str | None = None) -> dict:
     s = spec(spec_id)
     if not s:
         raise KeyError(spec_id)
+    if mode is None:
+        # Only a counterparty supplied at runtime goes live. The fixture specs exist to
+        # demonstrate replay and must stay replay even when a key is present.
+        mode = "live" if (s.get("live") and llm.available()) else "replay"
+    mode = mode.lower()
+    if mode == "live" and not llm.available():
+        mode = "replay"
     job = {
         "id": f"JOB-{uuid.uuid4().hex[:8]}",
         "spec_id": spec_id,
         "legal_name": s["legal_name"],
         "actor": actor,
+        "mode": mode,
         "stage_index": 0,
         "status": "queued",
         "events": [],
         "record_id": None,
         "verdict": None,
         "score": None,
+        "proposal": None,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     JOBS[job["id"]] = job
     return job
+
+
+def create_spec(entity: dict, documents: list[dict]) -> dict:
+    """Add a counterparty and its evidence at runtime — the "real company" path.
+
+    Documents are stored first, then the spec cites the generated identifiers, so the
+    citation boundary in llm.propose() has something real to check against.
+    """
+    if not documents:
+        raise ValueError("at least one evidence document is required")
+    ids = []
+    for i, doc in enumerate(documents, start=1):
+        eid = f"EV-L{int(datetime.now(timezone.utc).timestamp()) % 100000}{i}"
+        store.add_evidence({
+            "id": eid,
+            "title": doc.get("title") or f"Document {i}",
+            "issuer": doc.get("issuer") or "supplied",
+            "date": doc.get("date") or datetime.now(timezone.utc).date().isoformat(),
+            "kind": doc.get("kind") or "supplied",
+            "body": (doc.get("body") or "").strip()[:20000],
+        })
+        ids.append(eid)
+
+    spec_dict = {
+        "id": f"SPEC-{uuid.uuid4().hex[:6].upper()}",
+        "legal_name": entity["legal_name"].strip(),
+        "jurisdiction": (entity.get("jurisdiction") or "").strip() or "—",
+        "registration": (entity.get("registration") or "").strip() or "—",
+        "sector": (entity.get("sector") or "").strip() or "—",
+        "tier": entity.get("tier") or "T2_STANDARD",
+        "dimensions": {dim: {"score": None, "confidence": "low", "summary": "", "sources": ids,
+                             "no_evidence": False} for dim in ANCHORS["dimensions"]},
+        "disqualifier_candidates": [],
+        "live": True,
+        "document_ids": ids,
+    }
+    SPECS.append(spec_dict)
+    return spec_dict
 
 
 def _event(job: dict, stage: str, detail: str, ok: bool = True, **extra) -> dict:
@@ -96,24 +144,71 @@ def step(job_id: str) -> dict:
 
     if stage == "research":
         cited = sorted({e for d in s["dimensions"].values() for e in d.get("sources", [])})
-        missing = [k for k, d in s["dimensions"].items() if not d.get("sources")]
-        detail = (f"{len(cited)} documents retrieved and referenced · "
-                  f"{len(missing)} dimension(s) returned no source")
-        ev = _event(job, stage, detail, ok=not missing, sources=cited)
+        if job["mode"] == "live":
+            # Nothing is retrieved. Say so, rather than borrowing the vocabulary of a
+            # stage that does not exist in this build.
+            detail = (f"{len(cited)} supplied document(s) registered — no retrieval performed "
+                      f"in this build, and no claim is made beyond what you supplied")
+            ev = _event(job, stage, detail, ok=True, sources=cited)
+        else:
+            missing = [k for k, d in s["dimensions"].items() if not d.get("sources")]
+            detail = (f"{len(cited)} documents retrieved and referenced · "
+                      f"{len(missing)} dimension(s) returned no source")
+            ev = _event(job, stage, detail, ok=not missing, sources=cited)
 
     elif stage == "propose":
-        # Count refusals exactly as the scorer will, not by whether a number is
-        # present — a dimension marked no-evidence or carrying no source is refused
-        # downstream even when a provisional anchor was recorded.
-        refused = [
-            k for k, d in s["dimensions"].items()
-            if d.get("score") is None or d.get("no_evidence") or not d.get("sources")
-        ]
-        proposed = len(s["dimensions"]) - len(refused)
-        detail = (f"{proposed} anchor(s) proposed against {ANCHOR_VERSION} · "
-                  f"{len(refused)} refused for lack of evidence")
-        ev = _event(job, stage, detail, ok=not refused,
-                    anchors={k: d.get("score") for k, d in s["dimensions"].items()})
+        if job["mode"] == "live":
+            docs = [store.evidence(e) for e in s.get("document_ids", [])]
+            docs = [d for d in docs if d]
+            try:
+                res = llm.propose(ANCHORS, s, docs)
+            except llm.ProposalError as e:
+                job["status"] = "failed"
+                return {"job": job,
+                        "event": _event(job, stage, f"proposal refused: {e}", ok=False),
+                        "done": True}
+
+            # Take the model's anchors and summaries; keep the record shape the scorer expects.
+            s["dimensions"] = {
+                dim: {
+                    "score": d.get("score"),
+                    "confidence": d.get("confidence", "low"),
+                    "summary": d.get("summary", ""),
+                    "sources": d.get("sources") or [],
+                    "no_evidence": d.get("score") is None or not (d.get("sources") or []),
+                }
+                for dim, d in res["dimensions"].items()
+            }
+            usage = res.get("usage") or {}
+            job["proposal"] = {
+                "model": res["model"],
+                "attempts": res["attempts"],
+                "prompt_hash": res["prompt_hash"],
+                "input_tokens": usage.get("input_tokens") or usage.get("prompt_tokens"),
+                "output_tokens": usage.get("output_tokens") or usage.get("completion_tokens"),
+                "cost_usd": res.get("cost_usd") or 0.0,
+            }
+            detail = (
+                f"live proposal · {res['model']} · attempt {res['attempts']} · "
+                f"{job['proposal']['input_tokens'] or '?'} in / "
+                f"{job['proposal']['output_tokens'] or '?'} out tokens · "
+                f"${job['proposal']['cost_usd']:.4f} · citations verified against the supplied bundle"
+            )
+            ev = _event(job, stage, detail, proposal=res["dimensions"],
+                        model=res["model"], prompt_hash=res["prompt_hash"])
+        else:
+            # Count refusals exactly as the scorer will, not by whether a number is
+            # present — a dimension marked no-evidence or carrying no source is refused
+            # downstream even when a provisional anchor was recorded.
+            refused = [
+                k for k, d in s["dimensions"].items()
+                if d.get("score") is None or d.get("no_evidence") or not d.get("sources")
+            ]
+            proposed = len(s["dimensions"]) - len(refused)
+            detail = (f"{proposed} anchor(s) proposed against {ANCHOR_VERSION} · "
+                      f"{len(refused)} refused for lack of evidence")
+            ev = _event(job, stage, detail, ok=not refused,
+                        anchors={k: d.get("score") for k, d in s["dimensions"].items()})
 
     elif stage == "compute":
         a = assess(_to_record(job, s), ANCHORS)
@@ -194,10 +289,12 @@ def _to_record(job: dict, s: dict) -> dict:
         "trace": {
             "run_id": f"RUN-{job['id']}",
             "trace_id": uuid.uuid4().hex,
-            "model": "replay",
+            "model": (job.get("proposal") or {}).get("model") or "replay",
             "prompt_version": "policy_v7",
-            "cost_usd": 0.0,
+            "cost_usd": round((job.get("proposal") or {}).get("cost_usd") or 0.0, 6),
             "started_at": job["created_at"],
+            "mode": job.get("mode", "replay"),
+            "prompt_hash": (job.get("proposal") or {}).get("prompt_hash"),
         },
         "corrections": [],
     }
@@ -206,3 +303,5 @@ def _to_record(job: dict, s: dict) -> dict:
 def reset() -> None:
     JOBS.clear()
     store.reset()
+    # Drop counterparties added at runtime; the fixture specs stay.
+    SPECS[:] = [s for s in SPECS if not s.get("live")]

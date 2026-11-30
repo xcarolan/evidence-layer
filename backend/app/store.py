@@ -55,6 +55,12 @@ def evidence_pool() -> list[dict]:
     return list(_evidence.values())
 
 
+def add_evidence(doc: dict) -> dict:
+    all_records()  # ensure the seed ran
+    _evidence[doc["id"]] = doc
+    return doc
+
+
 def add(record: dict) -> dict:
     all_records()[record["id"]] = record
     return record

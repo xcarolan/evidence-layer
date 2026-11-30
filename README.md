@@ -134,6 +134,26 @@ The console at `/admin` is the operator surface: it takes a specification from `
 through research → propose → compute → validate → review → publish one stage per request, and appends the
 resulting record to the store. Running a counterparty mutates state, so those routes require the admin key.
 
+### Live mode — assessing a real counterparty
+
+Out of the box the demo replays recorded anchors: deterministic, free, no keys. To make real model calls,
+paste documents into `/admin` and set one of these before starting:
+
+```bash
+export OPENROUTER_API_KEY=...      # preferred; also returns per-call cost
+export ANTHROPIC_API_KEY=...       # direct, no cost reported
+export EVIDENCE_MODEL=anthropic/claude-sonnet-4.6   # optional
+```
+
+You supply the evidence. Nothing is fetched from the web, the research stage says so explicitly, and the
+model may only cite the document identifiers it was given — a proposal that invents a source is rejected and
+re-asked once, then refused. The aggregate is still computed in code, and the fail-closed gate still applies:
+in testing, a well-documented counterparty came back `INDETERMINATE` because no adverse-media evidence was
+supplied for the highest-weighted dimension. Refusing to score silence is the point.
+
+**If you assess a real company:** this is an assessment aid, not a published rating. Output can be wrong and
+is not reproducible run to run. Do not circulate an assessment of a named entity without human sign-off.
+
 ## Tests
 
 ```bash

@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import runner, store
+from . import llm, runner, store
 from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
@@ -238,7 +238,9 @@ def admin_page(request: Request):
 
 @app.get("/api/admin/specs")
 def admin_specs():
-    return {"specs": runner.SPECS, "stages": runner.STAGES, "labels": runner.STAGE_LABELS}
+    return {"specs": runner.SPECS, "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
+            "live_available": llm.available(), "provider": llm.provider(),
+            "model": llm.DEFAULT_MODEL}
 
 
 @app.get("/api/admin/jobs")
@@ -255,6 +257,25 @@ def admin_create_job(payload: dict):
     except KeyError:
         raise HTTPException(404, f"No such specification: {spec_id}")
     return job
+
+
+@app.post("/api/admin/entities", dependencies=[Depends(require_admin)])
+def admin_create_entity(payload: dict):
+    """Add a counterparty and its evidence at runtime — the real-company path.
+
+    Documents are supplied, not fetched: the demo makes no claim it cannot cite.
+    """
+    entity = (payload or {}).get("entity") or {}
+    documents = (payload or {}).get("documents") or []
+    if not entity.get("legal_name"):
+        raise HTTPException(422, "entity.legal_name is required")
+    if not documents:
+        raise HTTPException(422, "at least one document is required")
+    try:
+        spec = runner.create_spec(entity, documents)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    return spec
 
 
 @app.post("/api/admin/jobs/{job_id}/step", dependencies=[Depends(require_admin)])
