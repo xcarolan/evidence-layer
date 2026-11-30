@@ -22,6 +22,14 @@ from app.scoring import load_anchors  # noqa: E402
 ANCHORS = load_anchors(ROOT / "data" / "anchors.json")
 
 
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """Registry lookups are stubbed: this module tests the research pass, not EDGAR."""
+    monkeypatch.setattr(researcher.registries, "primary_sources", lambda entity: {
+        "documents": [], "gaps": [], "notes": [],
+        "available": {"edgar": False, "companies_house": False}})
+
+
 def test_every_required_class_has_a_search_plan():
     """A class with no plan entry is a dimension that can never be satisfied."""
     for klass in researcher.classes(ANCHORS):
@@ -58,7 +66,7 @@ def test_a_label_outside_the_vocabulary_becomes_unclassified(monkeypatch):
 
 def test_an_unreadable_page_is_not_evidence(monkeypatch):
     monkeypatch.setattr(researcher, "available", lambda: True)
-    monkeypatch.setattr(researcher, "discover", lambda e, a: (
+    monkeypatch.setattr(researcher, "discover", lambda e, a, only=None: (
         [{"url": "https://example.test/a", "title": "A", "class_hint": "attestation"},
          {"url": "https://example.test/b", "title": "B", "class_hint": "attestation"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "readable"})
@@ -71,7 +79,7 @@ def test_an_unreadable_page_is_not_evidence(monkeypatch):
 
 
 def test_every_researched_document_carries_provenance(monkeypatch):
-    monkeypatch.setattr(researcher, "discover", lambda e, a: (
+    monkeypatch.setattr(researcher, "discover", lambda e, a, only=None: (
         [{"url": "https://example.test/a", "title": "SOC 2 portal",
           "class_hint": "attestation"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "listed"})
@@ -85,7 +93,7 @@ def test_every_researched_document_carries_provenance(monkeypatch):
 
 
 def test_classes_not_found_are_reported_as_gaps(monkeypatch):
-    monkeypatch.setattr(researcher, "discover", lambda e, a: ([], []))
+    monkeypatch.setattr(researcher, "discover", lambda e, a, only=None: ([], []))
     found = researcher.research({"legal_name": "T"}, ANCHORS)
     assert found["documents"] == []
     assert {g["class"] for g in found["gaps"]} == set(researcher.classes(ANCHORS))
@@ -103,7 +111,7 @@ def test_research_without_a_provider_fails_the_job(monkeypatch):
 
 def test_researched_documents_are_usable_by_the_prompt_builder(monkeypatch):
     """Regression: the researcher stored retrieved_at and the prompt read date, which 500'd."""
-    monkeypatch.setattr(researcher, "discover", lambda e, a: (
+    monkeypatch.setattr(researcher, "discover", lambda e, a, only=None: (
         [{"url": "https://example.test/a", "title": "Register", "class_hint": "registry_extract"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "Company 1234"})
     monkeypatch.setattr(researcher, "classify", lambda a, c, b: {

@@ -23,7 +23,7 @@ from datetime import date
 
 import httpx
 
-from . import llm
+from . import llm, registries
 
 TAVILY_SEARCH = "https://api.tavily.com/search"
 TAVILY_EXTRACT = "https://api.tavily.com/extract"
@@ -116,14 +116,14 @@ def _extract(urls: list[str]) -> dict[str, str]:
         return {}
 
 
-def discover(entity: dict, anchors: dict) -> tuple[list[dict], list[dict]]:
-    """Search every class in the plan. Returns candidate pages and the classes searched."""
+def discover(entity: dict, anchors: dict, only: list[str] | None = None) -> tuple[list[dict], list[dict]]:
+    """Search every class in the plan. `only` restricts it to classes still missing."""
     name = entity["legal_name"]
     jurisdiction = entity.get("jurisdiction") or ""
     candidates, searched = [], []
     seen: set[str] = set()
 
-    for klass in classes(anchors):
+    for klass in (only if only is not None else classes(anchors)):
         queries = PLAN.get(klass, [])
         searched.append({"class": klass, "queries": [q.format(name=name) for q in queries]})
         per_class = 0
@@ -176,12 +176,19 @@ def classify(anchors: dict, candidates: list[dict], bodies: dict[str, str]) -> d
 
 
 def research(entity: dict, anchors: dict) -> dict:
-    """Full pass: search, fetch, classify, and report what could not be found."""
-    candidates, searched = discover(entity, anchors)
+    """Full pass: registries first, then web search for whatever is still missing."""
+    primary = registries.primary_sources(entity)
+    documents = list(primary["documents"])
+    have = {d["kind"] for d in documents}
+
+    # Do not spend a search on a class a registry has already settled. A register entry
+    # outranks a web page, and searching anyway would invite a weaker document to compete
+    # with a primary one.
+    missing = [c for c in classes(anchors) if c not in have]
+    candidates, searched = discover(entity, anchors, only=missing)
     bodies = _extract([c["url"] for c in candidates])
     labels = classify(anchors, candidates, bodies)
 
-    documents, gaps = [], []
     for c in candidates:
         body = bodies.get(c["url"])
         label = labels.get(c["url"], {"class": "unclassified", "reason": "not classified"})
@@ -200,9 +207,12 @@ def research(entity: dict, anchors: dict) -> dict:
         })
 
     found = {d["kind"] for d in documents if d["kind"] != "unclassified"}
+    gaps = list(primary["gaps"])
     for klass in classes(anchors):
         if klass not in found:
             gaps.append({"class": klass,
-                         "note": "searched, no qualifying document found"})
+                         "source": "web search" if klass in missing else "registry",
+                         "note": "no qualifying document found"})
 
-    return {"documents": documents, "gaps": gaps, "searched": searched}
+    return {"documents": documents, "gaps": gaps, "searched": searched,
+            "registry": primary.get("available", {}), "registry_notes": primary.get("notes", [])}
