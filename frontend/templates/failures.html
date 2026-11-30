@@ -6,7 +6,7 @@
 <h1>Failure register</h1>
 <p class="lede">
   A control set with no failure history has either not run in production or has not looked. Every control in
-  this system was bought with a specific mistake. Two entries are still open, and are marked as such.
+  this system was bought with a specific mistake. One entry is still open, and are marked as such.
 </p>
 
 {% for f in failures %}
@@ -16,7 +16,7 @@
         <div class="mono faint" style="font-size:11.5px">{{ f.id }} · {{ f.date }}</div>
         <h3 style="margin-top:4px">{{ f.title }}</h3>
       </div>
-      {% if 'open gap' in f.control or 'None yet' in f.control %}
+      {% if f.status == 'open' %}
         <span class="chip flag-high">open gap</span>
       {% endif %}
     </div>
@@ -32,7 +32,8 @@
 <p class="faint" style="font-size:12.5px;margin-top:22px">
   Two entries matter more than the rest. <strong>F9</strong> is a control that was modelled on the network
   diagram rather than on the network, and whose first fix passed its own tests before failing in production.
-  <strong>F10</strong> is the reason this system has no flag-based publishing gate: the validator does not
-  reproduce itself, so a gate keyed on it would make records flap.
+  <strong>F10</strong> drove the decision to keep the flag gate off: the validator was measured
+  non-reproducible, then pinned (temperature 0, fixed seed) and re-measured 3/3 — still best-effort, so flags
+  stay triage-only.
 </p>
 {% endblock %}

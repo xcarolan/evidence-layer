@@ -129,14 +129,15 @@
 <h2>5. What it deliberately does not do</h2>
 <p>
   There is no gate that blocks publication while a warning flag is open. That was considered and rejected: the
-  checking pass gives different answers on identical input, so a gate keyed on it would make records flip in and
-  out of publication. Flags route work to a person; the person's sign-off is the evidence.
-  <a href="/failure-register">F10 in the failure register</a> records this as an open gap rather than a solved
-  problem.
+  checking pass was measured giving different answers on identical input, and even now that it is pinned with
+  temperature 0 and a fixed seed, its reproducibility is best-effort, not a guarantee — so a gate keyed on it
+  would still make records flip. Flags route work to a person; the person's sign-off is the evidence.
+  <a href="/failure-register">F10 in the failure register</a> records the failure and the measurement.
 </p>
 <p>
-  The research stage is not implemented here. These ten records are fixtures, so the demo is free, instant and
-  reproducible — which is also the claim the system makes.
+  The ten records shipped here are authored fixtures, not live research runs, so the demo is free, instant and
+  reproducible — which is also the claim the system makes. The research stage itself is implemented and runs when
+  a record is driven from the console with the relevant keys.
 </p>
 
 <h2>6. Where to start</h2>

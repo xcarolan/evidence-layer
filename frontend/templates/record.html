@@ -103,8 +103,9 @@
 <h2>Validator flags — triage, not a gate</h2>
 {% if a.flags %}
   <div class="notice info">
-    These are signals that route the record to a human. They are <strong>not</strong> reproducible run to run
-    (<a href="/failure-register">F10</a>), which is why no publication decision keys on them.
+    These are signals that route the record to a human. They are reproducible <strong>best-effort</strong>, not
+    guaranteed — the validator is pinned with temperature 0 and a fixed seed, but a provider can still vary
+    (<a href="/failure-register">F10</a>) — which is why no publication decision keys on them.
   </div>
   {% for f in a.flags %}
     <div class="flag {{ f.confidence }}">

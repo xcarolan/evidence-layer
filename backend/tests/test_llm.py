@@ -344,3 +344,36 @@ def test_reset_removes_supplied_counterparties():
     assert len(runner.SPECS) == before + 1
     runner.reset()
     assert len(runner.SPECS) == before
+
+
+def test_live_calls_are_pinned_for_reproducibility(monkeypatch):
+    """temperature 0 + a fixed seed make a live call a function of its input (F10)."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("EVIDENCE_PROVIDER", "openrouter")
+    captured = {}
+
+    class _Resp:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": {"content": '{"dimensions": {}}'}}],
+                    "model": "m", "usage": {}}
+
+    class _Client:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            pass
+
+        def post(self, url, json=None, **k):
+            captured["payload"] = json
+            return _Resp()
+
+    monkeypatch.setattr(llm.httpx, "Client", _Client)
+    llm._call_openrouter("sys", "user", "test/model")
+    assert captured["payload"]["temperature"] == 0
+    assert captured["payload"]["seed"] == llm.DETERMINISTIC_SEED

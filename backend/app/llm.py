@@ -29,6 +29,12 @@ DEFAULT_MODEL = os.getenv("EVIDENCE_MODEL", "anthropic/claude-sonnet-4.6")
 MAX_TOKENS = int(os.getenv("EVIDENCE_MAX_TOKENS", "2000"))
 VALIDATOR_MODEL = os.getenv("EVIDENCE_VALIDATOR_MODEL", DEFAULT_MODEL)
 
+# Determinism: a fixed seed plus temperature 0 makes a live call a function of its input
+# rather than a sample from a distribution — the precondition for re-measuring the flag
+# signature across runs (F10). Still best-effort: a provider may route to a different
+# backend, so this is an input to the measurement, not a guarantee on the provider side.
+DETERMINISTIC_SEED = int(os.getenv("EVIDENCE_SEED", "0"))
+
 SYSTEM = """You are assessing a third party against a fixed rubric of five dimensions.
 
 For each dimension you must choose exactly one anchor value from -2 to +2, or null if the
@@ -166,9 +172,10 @@ def _call_anthropic(system: str, user: str, model: str) -> dict:
     key = os.getenv("ANTHROPIC_API_KEY", "")
     if not key:
         raise ProposalError("ANTHROPIC_API_KEY is not set")
-    # No temperature: current models reject it as deprecated, and reproducibility has
-    # to come from the prompt and the validator rather than a sampling knob.
+    # temperature 0 pins the sampler. Anthropic's `seed` support is model-dependent, so
+    # only temperature is pinned here; the OpenRouter path also sends a fixed seed.
     payload = {"model": model, "max_tokens": MAX_TOKENS, "system": system,
+               "temperature": 0,
                "messages": [{"role": "user", "content": user}]}
     headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION,
                "content-type": "application/json"}
@@ -190,6 +197,8 @@ def _call_openrouter(system: str, user: str, model: str) -> dict:
     payload = {
         "model": model,
         "max_tokens": MAX_TOKENS,
+        "temperature": 0,
+        "seed": DETERMINISTIC_SEED,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": system},
                      {"role": "user", "content": user}],

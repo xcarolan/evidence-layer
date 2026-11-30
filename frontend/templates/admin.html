@@ -44,8 +44,8 @@ Beneficial owners: two natural persons..." style="width:100%;padding:10px;border
   </div>
   <div class="notice warn" style="margin:12px 0 0;font-size:12.5px">
     <strong>If this assesses a real company:</strong> it is a working assessment aid, not a published rating.
-    Model output can be wrong, and it is not reproducible run to run. Do not publish or circulate an assessment
-    of a named entity without a human review and sign-off.
+    Model output can be wrong, and reproducibility is best-effort (temperature 0, fixed seed) rather than
+    guaranteed. Do not publish or circulate an assessment of a named entity without a human review and sign-off.
   </div>
 </div>
 
@@ -225,7 +225,7 @@ document.getElementById('addrun').addEventListener('click', addAndRun);
 
 fetch('/api/admin/specs').then(r => r.json()).then(d => {
   document.getElementById('modelinfo').textContent = d.live_available
-    ? 'live mode · ' + d.model + ' · proposals are real model calls, and are not reproducible run to run'
+    ? 'live mode · ' + d.model + ' · proposals are real model calls, reproducible best-effort (temperature 0, fixed seed)'
     : 'replay mode · set ANTHROPIC_API_KEY to enable live proposals';
 });
 

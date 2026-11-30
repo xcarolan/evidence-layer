@@ -147,10 +147,12 @@ Every record carries `applied_rule`, e.g.
 | Sherlock's search + fetch | no | the web changes |
 | Sherlock's classifier | no | model judgement, bounded vocabulary, reason recorded |
 | Sherlock's proposal | no | model judgement |
-| Watson | no | model judgement |
+| Watson | best-effort | temperature 0 + fixed seed pins the sampler; still model judgement |
 
 The reproducibility claim applies to the *control layer*, not to retrieval or inference.
-`EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole run deterministic.
+Watson is pinned with temperature 0 and a fixed seed (`EVIDENCE_SEED`), which makes the validator reproducible
+*best-effort* — a provider can still route to a different backend, so the pin is an input to measurement, not a
+guarantee. `EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole run deterministic.
 
 ## 9. Module contracts
 
@@ -158,7 +160,7 @@ The reproducibility claim applies to the *control layer*, not to retrieval or in
 |---|---|---|---|
 | `store.py` | 87 | in-memory records + evidence, seeded from fixtures | do I/O beyond the seed |
 | `scoring.py` | 198 | anchors → score → verdict; the pure core | call a model |
-| `llm.py` | 343 | provider transport, citation fence, Watson prompt | decide coverage |
+| `llm.py` | 356 | provider transport, citation fence, Watson prompt, sampler pinning | decide coverage |
 | `researcher.py` | 227 | discovery plan, fetch, classify, gap reporting | admit a page it could not read |
 | `registries.py` | 499 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
 | `runner.py` | 397 | stage sequencing, coverage gating, downgrade on refusal | let a stage silently pass |
@@ -214,6 +216,7 @@ because it reports per-call cost.
 | `EVIDENCE_MODEL` | `anthropic/claude-sonnet-4.6` | producer model |
 | `EVIDENCE_VALIDATOR_MODEL` | = producer | Watson's model |
 | `EVIDENCE_MAX_TOKENS` | `2000` | per call |
+| `EVIDENCE_SEED` | `0` | fixed seed pinned with temperature 0 on live validator calls (best-effort reproducibility) |
 | `EVIDENCE_CONTACT_EMAIL` | placeholder | SEC EDGAR User-Agent (SEC asks for a contact) |
 | `OPENROUTER_API_KEY` | none | enables live mode, reports cost |
 | `ANTHROPIC_API_KEY` | none | direct alternative, no cost reported |

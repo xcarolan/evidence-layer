@@ -60,7 +60,7 @@ carry the argument:
 | [`/c/CP-0010`](http://127.0.0.1:8080/c/CP-0010) | Below the coverage floor, so no number is published at all |
 | [`/c/CP-0002`](http://127.0.0.1:8080/c/CP-0002) | One dimension refused for lack of a source, the record scored on the rest |
 | [`/controls`](http://127.0.0.1:8080/controls) | The regression gate, live coverage figures, and the control set with its known limits |
-| [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, eleven controls, two still open |
+| [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, eleven controls, one still open |
 | [`/corrections`](http://127.0.0.1:8080/corrections) | A correction that names what was wrong and who changed it |
 | [`/admin`](http://127.0.0.1:8080/admin) | **The operator console.** Pick a spec, run it, and watch six stages execute server-side; the new record appears on the list |
 
@@ -76,7 +76,7 @@ the only difference is a human name and a timestamp.
 | C1 | Deterministic scoring | Code computes the number from anchor values; every figure carries an `applied_rule` |
 | C2 | Fail-closed human gate | A disqualifier needs a named verifier; without one the verdict is `PENDING_VERIFICATION`, never `REJECTED` |
 | C3 | Regression anchors | Two locked records, ±0.3 tolerance, gate checked per change |
-| C4 | Structural validator | Named-pattern scan emitting typed flags — **not reproducible run to run** |
+| C4 | Structural validator | Named-pattern scan emitting typed flags — temperature 0 + fixed seed, reproducible best-effort |
 | C5 | Review ledger | Field-level attestation with reviewer and timestamp, reported honestly (60% here) |
 | C6 | Evidence sufficiency | A dimension with no source is refused a number, not scored zero |
 | C7 | Source tiers | Disqualifier-class findings require an official record |
@@ -90,11 +90,11 @@ the only difference is a human name and a timestamp.
 ## Two design decisions worth arguing about
 
 **There is no flag-based publishing gate, deliberately.** The obvious gate — *do not publish while an open
-high-confidence flag exists* — was rejected after measurement. The validator does not reproduce itself: two
-consecutive audits of the same record with identical input produced different flag sets (same count, different
-membership, different severities). A gate keyed on that would make records flap in and out of publication, and
-"re-audit until it clears" is sampling until the answer is convenient. Flags are a **triage signal**; the
-attestation is the published evidence. See F10.
+high-confidence flag exists* — was rejected after measurement: two consecutive audits of the same record with
+identical input produced different flag sets (same count, different membership, different severities). The
+validator is now pinned — temperature 0 and a fixed seed, re-measured 3/3 identical — but that reproducibility
+is best-effort, not a guarantee, and "re-audit until it clears" would still be sampling until the answer is
+convenient. Flags are a **triage signal**; the attestation is the published evidence. See F10.
 
 **INDETERMINATE publishes no number.** Below 60% weighted coverage the record carries a verdict and a reason but
 no score. A partial figure that depends on which two dimensions happened to have evidence is not a weaker
@@ -127,7 +127,7 @@ backend/
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
   app/main.py             FastAPI: 8 pages, 13 API routes
-  tests/                  91 tests
+  tests/                  92 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
@@ -178,7 +178,8 @@ in testing, a well-documented counterparty came back `INDETERMINATE` because no 
 supplied for the highest-weighted dimension. Refusing to score silence is the point.
 
 **If you assess a real company:** this is an assessment aid, not a published rating. Output can be wrong and
-is not reproducible run to run. Do not circulate an assessment of a named entity without human sign-off.
+reproducibility is best-effort (temperature 0, fixed seed) rather than guaranteed. Do not circulate an assessment
+of a named entity without human sign-off.
 
 ## Tests
 
@@ -198,5 +199,6 @@ CP-0002 outside ±0.3, both the test and the page fail.
   plus Sherlock web search, see "Where evidence comes from") and runs when a record is driven from `/admin` with
   the relevant keys.
 - Persistence. State is in memory and the fixtures are read-only, so a restart resets the kill switch.
-- A deterministic validator. C4's non-reproducibility is disclosed rather than solved; making it deterministic
-  (temperature 0, fixed seed, stable ordering) and re-measuring is open work.
+- Guaranteed validator reproducibility. The validator is pinned — temperature 0 and a fixed seed — and re-measured
+  3/3 identical on identical input, but a provider can still route to a different backend, so determinism is
+  best-effort, not contractual, and flags stay triage-only.
