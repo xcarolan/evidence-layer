@@ -178,6 +178,7 @@ def step(job_id: str) -> dict:
             qual = [d for d in found["documents"] if d["kind"] != "unclassified"]
             detail = (f"researched {len(found['searched'])} evidence class(es) · "
                       f"{len(ids)} page(s) read · {len(qual)} classified as primary documents · "
+                      f"{len(found.get('dropped') or [])} rejected for identity · "
                       f"{len(found['gaps'])} class(es) not found")
             ev = _event(job, stage, detail, ok=bool(qual), sources=ids,
                         gaps=found["gaps"])

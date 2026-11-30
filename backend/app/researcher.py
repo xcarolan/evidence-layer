@@ -66,7 +66,12 @@ A page that merely *mentions* a certification is not the certification. A vendor
 marketing claim about SOC 2 is "unclassified" unless the page is a trust portal listing
 attestations. Absence of a document is never a class.
 
-Return JSON only: {"<url>": {"class": "<allowed class or unclassified>", "reason": "<short>"}}"""
+You are also confirming identity. Each document must be about the subject entity named in the
+prompt. A document about a different entity — a same-named firm in another jurisdiction, a
+parent or subsidiary, or an unrelated company — is not evidence about the subject, whatever
+its class, and must be marked "subject": false.
+
+Return JSON only: {"<url>": {"class": "<allowed class or unclassified>", "reason": "<short>", "subject": <true|false>}}"""
 
 
 def tavily_key() -> str:
@@ -159,8 +164,14 @@ def discover(entity: dict, anchors: dict, only: list[str] | None = None) -> tupl
     return candidates[:MAX_DOCS], searched
 
 
-def classify(anchors: dict, candidates: list[dict], bodies: dict[str, str]) -> dict[str, dict]:
-    """One model call to label what each page actually is. Unknown stays unclassified."""
+def classify(anchors: dict, candidates: list[dict], bodies: dict[str, str],
+             entity: dict | None = None) -> dict[str, dict]:
+    """One model call to label what each page is, and whether it is about the subject.
+
+    A page that is not about the subject entity — however well it matches a class — is
+    marked ``subject: False`` and is never admitted as evidence. This is the F1 fence:
+    identity is a fact the classifier must establish, not an inference from a search hit.
+    """
     allowed = classes(anchors)
     if not candidates:
         return {}
@@ -168,8 +179,14 @@ def classify(anchors: dict, candidates: list[dict], bodies: dict[str, str]) -> d
     for c in candidates:
         body = (bodies.get(c["url"]) or c.get("snippet") or "")[:1200]
         blocks.append(f"URL: {c['url']}\nTITLE: {c['title']}\nTEXT: {body}")
+    subject = ""
+    if entity:
+        subject = f"Subject entity: {entity['legal_name']}"
+        if entity.get("jurisdiction"):
+            subject += f" ({entity['jurisdiction']})"
     prompt = (
-        f"Allowed classes: {', '.join(allowed)}\n\n"
+        (subject + "\n\n" if subject else "")
+        + f"Allowed classes: {', '.join(allowed)}\n\n"
         + "\n\n---\n\n".join(blocks)
         + "\n\nReturn JSON only, keyed by URL."
     )
@@ -184,7 +201,8 @@ def classify(anchors: dict, candidates: list[dict], bodies: dict[str, str]) -> d
             continue
         klass = str(v.get("class", "")).strip()
         clean[url] = {"class": klass if klass in allowed else "unclassified",
-                      "reason": str(v.get("reason", ""))[:200]}
+                      "reason": str(v.get("reason", ""))[:200],
+                      "subject": v.get("subject", True)}
     return clean
 
 
@@ -200,13 +218,19 @@ def research(entity: dict, anchors: dict) -> dict:
     missing = [c for c in search_classes(anchors) if c not in have]
     candidates, searched = discover(entity, anchors, only=missing)
     bodies = _extract([c["url"] for c in candidates])
-    labels = classify(anchors, candidates, bodies)
+    labels = classify(anchors, candidates, bodies, entity)
 
+    dropped = []
     for c in candidates:
         body = bodies.get(c["url"])
-        label = labels.get(c["url"], {"class": "unclassified", "reason": "not classified"})
+        label = labels.get(c["url"], {"class": "unclassified", "reason": "not classified",
+                                      "subject": True})
         if not body:
             continue          # a page we could not actually read is not evidence
+        if label.get("subject") is False:
+            dropped.append({"url": c["url"], "title": c["title"],
+                            "reason": label.get("reason", "")})
+            continue          # a page about a different entity is not evidence
         documents.append({
             "title": c["title"] or c["url"],
             "issuer": c["url"].split("/")[2] if "//" in c["url"] else "web",
@@ -228,4 +252,5 @@ def research(entity: dict, anchors: dict) -> dict:
                          "note": "no qualifying document found"})
 
     return {"documents": documents, "gaps": gaps, "searched": searched,
+            "dropped": dropped,
             "registry": primary.get("available", {}), "registry_notes": primary.get("notes", [])}

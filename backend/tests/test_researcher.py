@@ -73,7 +73,7 @@ def test_an_unreadable_page_is_not_evidence(monkeypatch):
         [{"url": "https://example.test/a", "title": "A", "class_hint": "attestation"},
          {"url": "https://example.test/b", "title": "B", "class_hint": "attestation"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "readable"})
-    monkeypatch.setattr(researcher, "classify", lambda a, c, b: {
+    monkeypatch.setattr(researcher, "classify", lambda a, c, b, entity=None: {
         "https://example.test/a": {"class": "attestation", "reason": "trust portal listing"}})
 
     found = researcher.research({"legal_name": "T"}, ANCHORS)
@@ -86,7 +86,7 @@ def test_every_researched_document_carries_provenance(monkeypatch):
         [{"url": "https://example.test/a", "title": "SOC 2 portal",
           "class_hint": "attestation"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "listed"})
-    monkeypatch.setattr(researcher, "classify", lambda a, c, b: {
+    monkeypatch.setattr(researcher, "classify", lambda a, c, b, entity=None: {
         "https://example.test/a": {"class": "attestation", "reason": "trust portal"}})
     doc = researcher.research({"legal_name": "T"}, ANCHORS)["documents"][0]
     assert doc["url"].startswith("https://")
@@ -118,7 +118,7 @@ def test_researched_documents_are_usable_by_the_prompt_builder(monkeypatch):
         [{"url": "https://example.test/a", "title": "PSC register",
           "class_hint": "ownership_filing"}], []))
     monkeypatch.setattr(researcher, "_extract", lambda urls: {"https://example.test/a": "Company 1234"})
-    monkeypatch.setattr(researcher, "classify", lambda a, c, b: {
+    monkeypatch.setattr(researcher, "classify", lambda a, c, b, entity=None: {
         "https://example.test/a": {"class": "ownership_filing", "reason": "register"}})
     docs = researcher.research({"legal_name": "T"}, ANCHORS)["documents"]
     stored = [{**d, "id": "EV-1"} for d in docs]
@@ -135,3 +135,18 @@ def test_a_spec_can_be_created_with_research_only():
 def test_creating_a_spec_with_neither_documents_nor_research_is_refused():
     with pytest.raises(ValueError):
         runner.create_spec({"legal_name": "Empty Ltd"})
+
+def test_a_page_about_a_different_entity_is_not_evidence(monkeypatch):
+    """F1: a same-named or unrelated page must not be admitted however well it matches a class."""
+    monkeypatch.setattr(researcher, "discover", lambda e, a, only=None: (
+        [{"url": "https://example.test/a", "title": "Definely Trust Center",
+          "class_hint": "certification_portal"}], []))
+    monkeypatch.setattr(researcher, "_extract",
+                        lambda urls: {"https://example.test/a": "ISO 27001 for Definely"})
+    monkeypatch.setattr(researcher, "classify", lambda a, c, b, entity=None: {
+        "https://example.test/a": {"class": "certification_portal", "reason": "trust portal",
+                                   "subject": False}})
+    found = researcher.research({"legal_name": "Barclays PLC", "jurisdiction": "GB"}, ANCHORS)
+    assert found["documents"] == []
+    assert [d["url"] for d in found["dropped"]] == ["https://example.test/a"]
+
