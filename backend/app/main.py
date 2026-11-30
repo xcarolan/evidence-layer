@@ -207,6 +207,15 @@ def corrections(request: Request):
     )
 
 
+@app.get("/review", response_class=HTMLResponse)
+def review_page(request: Request):
+    """The human-review queue: every field awaiting attestation and every finding awaiting a verifier."""
+    return templates.TemplateResponse(
+        request, "review.html",
+        {"state": STATE, "anchor_version": ANCHOR_VERSION, "active": "review"},
+    )
+
+
 # ── api ──────────────────────────────────────────────────────────────────────
 @app.get("/api/anchor-version")
 def api_anchor_version():
@@ -265,6 +274,43 @@ def api_gate():
             "anchor_version": ANCHOR_VERSION}
 
 
+@app.get("/api/review")
+def api_review():
+    """The human-review queue: every record with an unreviewed field or an unverified
+    disqualifier, plus what each needs before it can be signed off."""
+    items = []
+    for rec in load_records().values():
+        a = assess(rec, ANCHORS)
+        reviewed = set(a["reviewed_dimensions"])
+        pending_fields = [
+            {"dimension": dim, "label": meta["label"]}
+            for dim, meta in ANCHORS["dimensions"].items()
+            if dim not in reviewed
+        ]
+        pending_disqualifiers = [
+            {"index": i, "class": c.get("class", ""), "basis": c.get("basis", "")}
+            for i, c in enumerate(a["disqualifiers"] or [])
+            if not c.get("verified_by")
+        ]
+        if pending_fields or pending_disqualifiers:
+            items.append({
+                "counterparty": a["counterparty"],
+                "legal_name": a["legal_name"],
+                "verdict": a["verdict"],
+                "review_state": a["review_state"],
+                "pending_fields": pending_fields,
+                "pending_disqualifiers": pending_disqualifiers,
+            })
+    return {
+        "items": items,
+        "counts": {
+            "records_pending": len(items),
+            "pending_fields": sum(len(i["pending_fields"]) for i in items),
+            "pending_verification": sum(1 for i in items if i["pending_disqualifiers"]),
+        },
+    }
+
+
 @app.post("/api/attest/{cid}/{dimension}", dependencies=[Depends(require_admin)])
 def attest(cid: str, dimension: str, payload: dict):
     """The human gate. Records a named attestation; refuses an unnamed one."""
@@ -273,13 +319,19 @@ def attest(cid: str, dimension: str, payload: dict):
         raise HTTPException(422, "an attestation requires a named reviewer")
     if dimension not in ANCHORS["dimensions"]:
         raise HTTPException(404, "no such dimension")
+    rec = store.attest(cid, dimension, by)
+    if rec is None:
+        raise HTTPException(404, "no such counterparty")
+    a = assess(rec, ANCHORS)
     return {
         "status": "recorded",
         "counterparty": cid,
         "dimension": dimension,
         "by": by,
-        "note": "The reference deployment appends a version and a ledger row. The demo "
-                "does not persist attestations, so the fixture stays reproducible.",
+        "review_state": a["review_state"],
+        "reviewed_dimensions": a["reviewed_dimensions"],
+        "note": "Held in the runtime overlay and dropped by reset(). The reference "
+                "deployment appends a version and a ledger row instead.",
     }
 
 
@@ -379,6 +431,21 @@ def admin_add_disqualifier(cid: str, payload: dict):
         "applied_rule": a["applied_rule"],
         "disqualifiers": a["disqualifiers"],
     }
+
+
+@app.post("/api/admin/counterparties/{cid}/disqualifiers/{index}/verify",
+          dependencies=[Depends(require_admin)])
+def admin_verify_disqualifier(cid: str, index: int, payload: dict):
+    """C2: a named human confirms a disqualifier candidate, so it can take effect."""
+    by = (payload or {}).get("by")
+    if not by:
+        raise HTTPException(422, "verification requires a named reviewer")
+    rec = store.verify_disqualifier(cid, index, by)
+    if rec is None:
+        raise HTTPException(404, "no such counterparty or disqualifier index")
+    a = assess(rec, ANCHORS)
+    return {"status": "verified", "counterparty": cid,
+            "verdict": a["verdict"], "applied_rule": a["applied_rule"]}
 
 
 @app.post("/api/admin/entities", dependencies=[Depends(require_admin)])

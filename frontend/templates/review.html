@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Review queue{% endblock %}
+{% block content %}
+<h1>Review queue</h1>
+<p class="faint" style="margin-top:4px">
+  Everything that still needs a human: each dimension awaiting attestation, and each
+  disqualifying finding awaiting a named verifier. A finding stays
+  <span class="chip PENDING_VERIFICATION">pending</span> until a named person confirms it.
+</p>
+
+<div class="panel" style="margin-top:14px">
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <input id="key" type="password" placeholder="admin key"
+           style="padding:7px 12px;border:1px solid var(--rule);border-radius:4px;font-family:var(--mono)">
+    <button onclick="saveKey()" style="padding:7px 14px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">Set key</button>
+    <span class="faint" id="keystate" style="font-size:12.5px">no key set — actions need the admin key</span>
+  </div>
+</div>
+
+<div class="faint" id="stats" style="margin:12px 0"></div>
+<div id="queue"></div>
+
+<script>
+{% raw %}
+const KEY_STORE = 'evidence-layer-key';
+const keyEl = () => document.getElementById('key');
+function key() { return sessionStorage.getItem(KEY_STORE) || ''; }
+function saveKey() {
+  sessionStorage.setItem(KEY_STORE, keyEl().value || '');
+  document.getElementById('keystate').textContent = key() ? 'key set (' + key().slice(0, 4) + '…)' : 'no key set';
+  keyEl().value = '';
+}
+function headers() { return {'Content-Type': 'application/json', 'X-Admin-Key': key()}; }
+function chip(v) { return '<span class="chip ' + v + '">' + v.replace(/_/g, ' ') + '</span>'; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function load() {
+  const r = await fetch('/api/review');
+  const d = await r.json();
+  const c = d.counts;
+  document.getElementById('stats').textContent =
+    c.records_pending + ' record(s) with work · ' + c.pending_fields + ' field(s) to attest · '
+    + c.pending_verification + ' record(s) with an unverified finding';
+  const q = document.getElementById('queue');
+  if (!d.items.length) {
+    q.innerHTML = '<div class="notice good" style="margin-top:12px">Nothing pending — every field is attested and every finding verified.</div>';
+    return;
+  }
+  q.innerHTML = d.items.map(renderItem).join('');
+  q.querySelectorAll('button.attest').forEach(b => b.addEventListener('click', () => doAttest(b.dataset.cid, b.dataset.dim, b)));
+  q.querySelectorAll('button.verify').forEach(b => b.addEventListener('click', () => doVerify(b.dataset.cid, b.dataset.idx, b)));
+}
+
+function renderItem(it) {
+  const btn = 'padding:4px 10px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer';
+  let html = '<div class="panel" style="margin-bottom:14px">'
+    + '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">'
+    + '<a href="/c/' + esc(it.counterparty) + '" style="font-weight:600">' + esc(it.legal_name) + '</a>'
+    + chip(it.verdict) + chip(it.review_state)
+    + '</div>'
+    + '<div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    + '<span class="faint" style="font-size:12.5px">Reviewer name:</span>'
+    + '<input class="rname" type="text" placeholder="your name" style="padding:5px 10px;border:1px solid var(--rule);border-radius:4px">'
+    + '</div>';
+
+  if (it.pending_disqualifiers && it.pending_disqualifiers.length) {
+    html += '<div class="faint mono" style="margin-top:12px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Findings awaiting a verifier</div>';
+    it.pending_disqualifiers.forEach(dq => {
+      html += '<div style="margin-top:8px;padding:8px 12px;border:1px solid var(--warn);border-radius:4px">'
+        + '<div><strong>' + esc(dq.class) + '</strong></div>'
+        + '<div class="faint" style="font-size:13px">' + esc(dq.basis || '') + '</div>'
+        + '<button class="verify" data-cid="' + esc(it.counterparty) + '" data-idx="' + dq.index + '" style="margin-top:8px;' + btn + '">Confirm finding</button>'
+        + '</div>';
+    });
+    html += '</div>';
+  }
+
+  if (it.pending_fields && it.pending_fields.length) {
+    html += '<div class="faint mono" style="margin-top:12px;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Fields awaiting attestation</div>';
+    html += '<div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px">';
+    it.pending_fields.forEach(f => {
+      html += '<span style="padding:5px 10px;border:1px solid var(--rule);border-radius:4px;display:inline-flex;gap:8px;align-items:center">'
+        + esc(f.label)
+        + '<button class="attest" data-cid="' + esc(it.counterparty) + '" data-dim="' + esc(f.dimension) + '" style="' + btn + '">attest</button>'
+        + '</span>';
+    });
+    html += '</div>';
+  }
+
+  return html + '</div>';
+}
+
+function nameFor(btn) {
+  const input = btn.closest('.panel').querySelector('.rname');
+  return input ? input.value.trim() : '';
+}
+
+async function doAttest(cid, dim, btn) {
+  const by = nameFor(btn);
+  if (!by) { alert('Enter your name first.'); return; }
+  if (!key()) { alert('Set the admin key first.'); return; }
+  const r = await fetch('/api/attest/' + cid + '/' + dim, {method: 'POST', headers: headers(), body: JSON.stringify({by})});
+  if (r.status === 403) { alert('Wrong admin key.'); return; }
+  if (!r.ok) { alert('attest failed: ' + r.status + ' ' + (await r.text()).slice(0, 120)); return; }
+  load();
+}
+
+async function doVerify(cid, idx, btn) {
+  const by = nameFor(btn);
+  if (!by) { alert('Enter your name first.'); return; }
+  if (!key()) { alert('Set the admin key first.'); return; }
+  const r = await fetch('/api/admin/counterparties/' + cid + '/disqualifiers/' + idx + '/verify',
+    {method: 'POST', headers: headers(), body: JSON.stringify({by})});
+  if (r.status === 403) { alert('Wrong admin key.'); return; }
+  if (!r.ok) { alert('verify failed: ' + r.status + ' ' + (await r.text()).slice(0, 120)); return; }
+  load();
+}
+
+if (key()) document.getElementById('keystate').textContent = 'key set (' + key().slice(0, 4) + '…)';
+load();
+{% endraw %}
+</script>
+{% endblock %}

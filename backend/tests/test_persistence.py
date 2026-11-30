@@ -143,3 +143,20 @@ def test_store_delete_removes_runtime_record_and_its_evidence():
     # a fixture record is read-only
     assert store.delete("CP-0001") is False
     assert store.get("CP-0001") is not None
+
+
+def test_attest_records_a_named_review_in_the_overlay():
+    store.attest("CP-0002", "operational_resilience", "s.tester")
+    rec = store.get("CP-0002")
+    assert rec["review"]["operational_resilience"]["state"] == "human_reviewed"
+    assert rec["review"]["operational_resilience"]["by"] == "s.tester"
+
+
+def test_verify_disqualifier_records_a_named_verifier():
+    store.set_disqualifiers("CP-0002", [{
+        "class": "shell_ownership", "basis": "opaque structure", "sources": [],
+        "verified_by": None, "verified_at": None,
+    }])
+    rec = store.verify_disqualifier("CP-0002", 0, "s.tester")
+    assert rec["disqualifier_candidates"][0]["verified_by"] == "s.tester"
+    assert rec["disqualifier_candidates"][0]["verified_at"] is not None

@@ -32,7 +32,7 @@
   <div class="panel">
     <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Awaiting a reviewer</div>
     <div class="score">{{ rows|selectattr('verdict','equalto','PENDING_VERIFICATION')|list|length }}</div>
-    <div class="faint" style="font-size:12px">flagged, <em>not</em> declined</div>
+    <div class="faint" style="font-size:12px"><a href="/review">flagged, <em>not</em> declined — review →</a></div>
   </div>
   <div class="panel">
     <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Too thin to score</div>

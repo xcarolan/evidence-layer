@@ -241,3 +241,36 @@ def test_delete_counterparty_route(client):
     # a fixture counterparty is not deletable
     r = client.delete("/api/admin/counterparties/CP-0001", headers={"X-Admin-Key": KEY})
     assert r.status_code == 404
+
+
+def test_review_queue_reports_pending_work(client):
+    r = client.get("/api/review")
+    assert r.status_code == 200
+    d = r.json()
+    items = {i["counterparty"]: i for i in d["items"]}
+    assert "CP-0002" in items
+    fields = [f["dimension"] for f in items["CP-0002"]["pending_fields"]]
+    assert "operational_resilience" in fields
+    assert d["counts"]["pending_fields"] >= 1
+
+
+def test_attest_endpoint_persists(client):
+    r = client.post("/api/attest/CP-0002/operational_resilience",
+                    json={"by": "tester"}, headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert "operational_resilience" in r.json()["reviewed_dimensions"]
+    # fully reviewed now, so CP-0002 drops out of the queue
+    q = client.get("/api/review").json()
+    assert "CP-0002" not in [i["counterparty"] for i in q["items"]]
+
+
+def test_verify_disqualifier_route(client):
+    store.set_disqualifiers("CP-0002", [{
+        "class": "shell_ownership", "basis": "opaque structure", "sources": [],
+        "verified_by": None, "verified_at": None,
+    }])
+    r = client.post("/api/admin/counterparties/CP-0002/disqualifiers/0/verify",
+                    json={"by": "tester"}, headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert r.json()["verdict"] == "REJECTED"
+    assert store.get("CP-0002")["disqualifier_candidates"][0]["verified_by"] == "tester"

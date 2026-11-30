@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[2]
@@ -26,6 +27,9 @@ _corrections: list[dict] = []
 # Findings added through the admin path, keyed by record id. Held outside _records so a
 # fixture file is never mutated: the overlay is part of the runtime snapshot instead.
 _dq_overlay: dict[str, list[dict]] = {}
+# Field-level human attestations, keyed by record id then dimension. Held outside
+# _records so a fixture's ``review`` map is never written back to disk.
+_review_overlay: dict[str, dict] = {}
 _fixture_record_ids: set[str] = set()
 _fixture_evidence_ids: set[str] = set()
 
@@ -63,6 +67,8 @@ def _load_runtime() -> None:
     _corrections[:] = snap.get("corrections") or []
     _dq_overlay.clear()
     _dq_overlay.update(snap.get("disqualifiers") or {})
+    _review_overlay.clear()
+    _review_overlay.update(snap.get("review") or {})
 
 
 def persist() -> None:
@@ -72,6 +78,7 @@ def persist() -> None:
         "evidence": {k: v for k, v in _evidence.items() if k not in _fixture_evidence_ids},
         "corrections": list(_corrections),
         "disqualifiers": {k: v for k, v in _dq_overlay.items()},
+        "review": {k: v for k, v in _review_overlay.items()},
     }
     RUNTIME_FILE.write_text(json.dumps(snap, indent=2, ensure_ascii=False) + "\n")
 
@@ -84,18 +91,24 @@ def _clear_runtime() -> None:
 def all_records() -> dict[str, dict]:
     """Every counterparty record, keyed by id. Seeds on first call.
 
-    Records carrying an operator-added finding are returned as a shallow copy, so callers
-    never see the fixture object itself mutated.
+    Records carrying an operator-added finding or attestation are returned as a shallow
+    copy, so callers never see the fixture object itself mutated.
     """
     if not _records:
         load()
-    if not _dq_overlay:
+    if not _dq_overlay and not _review_overlay:
         return _records
-    return {
-        cid: ({**rec, "disqualifier_candidates": _dq_overlay[cid]}
-              if cid in _dq_overlay else rec)
-        for cid, rec in _records.items()
-    }
+    out = {}
+    for cid, rec in _records.items():
+        rec = dict(rec)
+        if cid in _dq_overlay:
+            rec["disqualifier_candidates"] = _dq_overlay[cid]
+        if cid in _review_overlay:
+            review = dict(rec.get("review", {}))
+            review.update(_review_overlay[cid])
+            rec["review"] = review
+        out[cid] = rec
+    return out
 
 
 def get(cid: str) -> dict | None:
@@ -162,11 +175,47 @@ def delete(cid: str) -> bool:
     return True
 
 
+def attest(cid: str, dimension: str, by: str) -> dict | None:
+    """Record a named human attestation on one dimension in the runtime overlay.
+
+    The fixture's ``review`` map is untouched; the attestation lives in the runtime
+    snapshot and is dropped by ``reset()``. Returns the record as it now reads, or None.
+    """
+    if get(cid) is None:
+        return None
+    entry = dict(_review_overlay.get(cid, {}))
+    entry[dimension] = {"state": "human_reviewed", "by": by,
+                        "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    _review_overlay[cid] = entry
+    persist()
+    return get(cid)
+
+
+def verify_disqualifier(cid: str, index: int, by: str) -> dict | None:
+    """Mark one disqualifier candidate as verified by a named human.
+
+    The whole candidate list is written to the runtime overlay so a fixture's findings are
+    never mutated. Returns the record as it now reads, or None when the id/index is unknown.
+    """
+    rec = get(cid)
+    if rec is None:
+        return None
+    cands = list(rec.get("disqualifier_candidates") or [])
+    if not (0 <= index < len(cands)):
+        return None
+    cands[index] = {**cands[index], "verified_by": by,
+                    "verified_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    _dq_overlay[cid] = cands
+    persist()
+    return get(cid)
+
+
 def reset() -> None:
     """Return to the seeded fixtures, drop corrections, and clear the runtime delta."""
     load()
     _corrections.clear()
     _dq_overlay.clear()
+    _review_overlay.clear()
     _clear_runtime()
 
 
