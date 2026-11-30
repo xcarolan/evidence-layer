@@ -28,7 +28,10 @@ docker build -t evidence-layer .
 docker run --rm -p 8080:8080 evidence-layer
 ```
 
-Stop either with Ctrl-C. A restart resets the kill switch, because the demo keeps its state in memory.
+Stop either with Ctrl-C. The fixtures stay read-only and reproducible; runtime state (console-added
+records, corrections, and the kill-switch decision) is written to `data/runtime.json` and
+`data/state.json` — both gitignored — and survives a restart. The reset button on `/admin` returns to
+the seeded state and clears those files.
 
 ---
 
@@ -121,13 +124,13 @@ data/                     anchors, disqualifier classes, failure register, run s
   evidence/               26 synthetic source documents
 backend/
   app/scoring.py          deterministic scorer — the piece that must be right
-  app/store.py            in-memory record store, seeded from fixtures
+  app/store.py            record store — fixtures in memory, runtime delta persisted as JSON
   app/runner.py           run engine: six stages, one call at a time
   app/llm.py              provider transport, citation fence, Watson prompt
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
   app/main.py             FastAPI: 8 pages, 13 API routes
-  tests/                  92 tests
+  tests/                  98 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
@@ -198,7 +201,9 @@ CP-0002 outside ±0.3, both the test and the page fail.
   run — the demo stays reproducible with no keys or network. The research stage itself is implemented (registries
   plus Sherlock web search, see "Where evidence comes from") and runs when a record is driven from `/admin` with
   the relevant keys.
-- Persistence. State is in memory and the fixtures are read-only, so a restart resets the kill switch.
+- Durable run history and attestations. Published records, runtime evidence, corrections and the
+  kill-switch decision survive a restart (see `data/runtime.json` and `data/state.json`); in-flight
+  jobs, the specs that produced them, and attestations are still in memory and are lost on restart.
 - Guaranteed validator reproducibility. The validator is pinned — temperature 0 and a fixed seed — and re-measured
   3/3 identical on identical input, but a provider can still route to a different backend, so determinism is
   best-effort, not contractual, and flags stay triage-only.

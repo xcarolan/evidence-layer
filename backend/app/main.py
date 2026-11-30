@@ -32,13 +32,36 @@ app = FastAPI(title="Evidence Layer", version="1.0.0")
 app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE / "frontend" / "templates"))
 
-# C10 — the kill switch. Config, not code: the state is recorded and reversible.
-STATE = {
-    "publication_suspended": False,
-    "suspended_at": None,
-    "suspended_reason": None,
-    "suspension_log": [],
-}
+# C10 — the kill switch. Config, not code: the state is recorded, reversible, and
+# persisted to disk so a restart does not silently re-arm a switch that was thrown.
+STATE_FILE = Path(os.getenv("EVIDENCE_PERSIST_DIR", str(DATA))) / "state.json"
+
+
+def _default_state() -> dict:
+    return {
+        "publication_suspended": False,
+        "suspended_at": None,
+        "suspended_reason": None,
+        "suspension_log": [],
+    }
+
+
+def _load_state() -> dict:
+    if STATE_FILE.exists():
+        try:
+            data = json.loads(STATE_FILE.read_text())
+            if isinstance(data, dict):
+                return {**_default_state(), **data}
+        except (json.JSONDecodeError, OSError):
+            pass
+    return _default_state()
+
+
+def _persist_state() -> None:
+    STATE_FILE.write_text(json.dumps(STATE, indent=2) + "\n")
+
+
+STATE = _load_state()
 
 
 def load_records() -> dict:
@@ -216,8 +239,8 @@ def attest(cid: str, dimension: str, payload: dict):
         "counterparty": cid,
         "dimension": dimension,
         "by": by,
-        "note": "The reference deployment appends a version and a ledger row. The demo is "
-                "read-only on disk so the fixture stays reproducible.",
+        "note": "The reference deployment appends a version and a ledger row. The demo "
+                "does not persist attestations, so the fixture stays reproducible.",
     }
 
 
@@ -234,6 +257,7 @@ def suspend(payload: dict):
             "at": STATE["suspended_at"],
         }
     )
+    _persist_state()
     return {"publication_suspended": STATE["publication_suspended"]}
 
 
@@ -308,7 +332,7 @@ def admin_step(job_id: str):
 
 @app.post("/api/admin/reset", dependencies=[Depends(require_admin)])
 def admin_reset():
-    """Return the demo to its seeded state. Also demonstrates that state is in memory."""
+    """Return the demo to its seeded state, clearing the persisted runtime delta."""
     runner.reset()
     return {"status": "reset", "counterparties": len(store.all_records())}
 

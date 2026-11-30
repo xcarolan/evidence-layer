@@ -7,6 +7,11 @@ they use. It does **not** cover scoring arithmetic or verdict precedence — tho
 
 Everything is JSON on disk or in memory. No database, no migrations.
 
+The seeded fixtures under `data/` are read-only and reproducible. The runtime delta — records
+and evidence added from the console, plus the corrections log — is persisted to
+`data/runtime.json`, and the kill-switch decision to `data/state.json` (both gitignored). Jobs
+and specs are in memory only and do not survive a restart.
+
 ## `data/anchors.json` — the rubric
 
 The scoring vocabulary. Shares are integers −2..+2; `requires` declares which evidence

@@ -158,13 +158,13 @@ guarantee. `EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole 
 
 | Module | Lines | Responsibility | Must not |
 |---|---|---|---|
-| `store.py` | 87 | in-memory records + evidence, seeded from fixtures | do I/O beyond the seed |
+| `store.py` | 143 | records + evidence seeded from fixtures; JSON persistence of the runtime delta | overwrite a fixture |
 | `scoring.py` | 198 | anchors → score → verdict; the pure core | call a model |
 | `llm.py` | 356 | provider transport, citation fence, Watson prompt, sampler pinning | decide coverage |
 | `researcher.py` | 227 | discovery plan, fetch, classify, gap reporting | admit a page it could not read |
 | `registries.py` | 499 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
 | `runner.py` | 397 | stage sequencing, coverage gating, downgrade on refusal | let a stage silently pass |
-| `main.py` | 350 | HTTP surface, admin auth | hold business rules |
+| `main.py` | 394 | HTTP surface, admin auth, kill-switch persistence | hold business rules |
 
 ## 10. Invariants
 
@@ -212,6 +212,7 @@ because it reports per-call cost.
 | Variable | Default | Effect |
 |---|---|---|
 | `EVIDENCE_ADMIN_KEY` | none | required for every mutating route; 503 if unset |
+| `EVIDENCE_PERSIST_DIR` | `data/` | directory for `runtime.json` (store delta) and `state.json` (kill switch) |
 | `EVIDENCE_PROVIDER` | auto | `replay` \| `openrouter` \| `anthropic` |
 | `EVIDENCE_MODEL` | `anthropic/claude-sonnet-4.6` | producer model |
 | `EVIDENCE_VALIDATOR_MODEL` | = producer | Watson's model |
