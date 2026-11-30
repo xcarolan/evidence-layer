@@ -142,6 +142,25 @@ def test_companies_house_skipped_for_non_uk(monkeypatch):
     assert called == []
 
 
+def test_companies_house_host_follows_the_environment(monkeypatch):
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "k")
+    monkeypatch.delenv("COMPANIES_HOUSE_ENV", raising=False)
+    assert R.ch_base() == R.CH_BASE_LIVE
+    monkeypatch.setenv("COMPANIES_HOUSE_ENV", "sandbox")
+    assert R.ch_env() == "sandbox"
+    assert R.ch_base() == R.CH_BASE_SANDBOX
+
+
+def test_an_empty_sandbox_says_so_instead_of_claiming_no_match(monkeypatch):
+    monkeypatch.setenv("COMPANIES_HOUSE_API_KEY", "k")
+    monkeypatch.setenv("COMPANIES_HOUSE_ENV", "sandbox")
+    monkeypatch.setattr(R, "_ch_get", lambda path, **kw: {"items": []})
+    docs, why = R.ch_documents("Greggs plc")
+    assert docs == []
+    assert "sandbox" in why.lower()
+    assert "Live key" in why
+
+
 def test_registry_availability_is_reported(monkeypatch):
     monkeypatch.delenv("COMPANIES_HOUSE_API_KEY", raising=False)
     monkeypatch.delenv("NZBN_API_KEY", raising=False)

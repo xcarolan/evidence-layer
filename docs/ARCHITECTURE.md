@@ -1,0 +1,213 @@
+# Architecture
+
+## 1. What this system is
+
+A working reference implementation of an **auditable assessment pipeline**. It takes a
+counterparty, gathers evidence about it, asks a model to place each finding against a fixed
+rubric, has a second model attack those findings, and then computes a score and verdict in
+code — or refuses to compute one.
+
+The point is not the score. The point is that every number on a record can be traced to a
+document, a rule, and a decision, and that the pipeline declines to produce a number when
+it cannot.
+
+## 2. The claim it is built to support
+
+> A regulated buyer can verify how a verdict was reached, and the system fails closed when
+> it cannot.
+
+Everything below exists to make that sentence true rather than aspirational.
+
+## 3. Request flow
+
+```
+                    ┌──────────────────────────────────────────────────┐
+  POST /api/admin/  │  runner.create_spec(entity, documents, research)  │
+      entities  ───▶│  → spec (dimensions, document_ids, research flag) │
+                    └──────────────────────────────────────────────────┘
+                                        │
+                     POST /api/admin/jobs  → job (mode: replay | live)
+                                        │
+        POST /api/admin/jobs/{id}/step  (called once per stage)
+                                        ▼
+  ┌──────────────────────────────────────────────────────────────────────────┐
+  │ research  →  propose  →  validate  →  compute  →  review  →  publish     │
+  │  Sherlock      Sherlock     Watson      code       code       code       │
+  └──────────────────────────────────────────────────────────────────────────┘
+                                        │
+                                        ▼
+                        store.add(record)  →  /c/{id}
+```
+
+One stage per request. The UI walks the stages so the pipeline is observable while it runs,
+and a test can walk the same path deterministically without sleeping.
+
+## 4. The six stages
+
+| # | Stage | Runs | Reads | Writes | Can fail the job |
+|---|---|---|---|---|---|
+| 1 | `research` | Sherlock | entity, rubric | evidence rows + `spec.document_ids` | yes — no provider, or provider unavailable |
+| 2 | `propose` | Sherlock | evidence, rubric | `spec.dimensions[*].score/summary/sources` | yes — proposal refused twice |
+| 3 | `validate` | Watson | proposal + cited evidence | `score = null` on any anchor it refuses | yes — validator cannot run |
+| 4 | `compute` | code | surviving anchors | score, coverage, verdict | no — it always produces a verdict |
+| 5 | `review` | code | dimensions | review queue rows | no |
+| 6 | `publish` | code | everything | the record | no |
+
+**Stage 3 runs before stage 4 deliberately.** Validation must be able to stop an anchor
+before code turns it into a number. An earlier build had it after `compute`, which meant a
+refused finding had already been scored — `test_validation_runs_before_scoring` pins this.
+
+## 5. Two agents, one job each
+
+The system has a **producer** and a **checker**, and they are not the same call.
+
+**Sherlock** (`llm.propose`) chooses an anchor per dimension and must cite evidence for it.
+It sees only the evidence for the dimensions it is asked about.
+
+**Watson** (`llm.validate_proposal`) receives the producer's anchor, its reasoning and its
+citations, and is prompted adversarially — *"your job is to try to break them"*. It returns
+`confirmed`, `unsupported` or `insufficient`. Anything not confirmed is set to `null`, with
+the producer's anchor retained as `producer_score` for the audit trail.
+
+This split exists because it caught a real defect. With one model call, a vendor's
+"no adverse media found" was scored as a *positive* sanctions anchor — nobody had screened
+them, and absence of evidence became evidence of absence. The same bundle scored `null`
+for one company and `+1` for a structurally identical one. A second, adversarial pass
+refused it.
+
+Rules encoded in Watson's prompt (`llm.WATSON_SYSTEM`):
+
+- absence of a negative finding is not a positive finding
+- a vendor's claim about itself is evidence of the claim, not of the fact
+- judge the evidence text, not the confidence of the summary
+
+A validator that cannot run **fails the job**. Silently passing an unvalidated proposal is
+the worst available outcome.
+
+## 6. Evidence: classes, requirements, coverage
+
+Every dimension declares the evidence classes that can satisfy it (`data/anchors.json`):
+
+| Dimension | Weight | Requires |
+|---|---|---|
+| `financial_stability` | 3 | `financial_statements`, `audited_accounts`, `credit_report` |
+| `sanctions_adverse_media` | 4 | `sanctions_screening`, `adverse_media_search` |
+| `data_protection` | 2 | `attestation`, `security_assessment`, `certification_portal` |
+| `ownership_transparency` | 2 | `ownership_filing` |
+| `operational_resilience` | 1 | `continuity_plan`, `sla_terms`, `service_contract` |
+
+**Coverage is computed in code, before the model is called** (`llm.coverage`). A dimension
+with no qualifying evidence is never put to the model — it is set to `null` with the
+requirement named. The model cannot assert a basis it was never given.
+
+`registry_extract` (a register entry: name, number, status) is **identity** evidence. It is
+searched and recorded, and satisfies no scored dimension, because knowing a company exists
+says nothing about its finances, controls or owners. `researcher.IDENTITY_CLASSES`.
+
+Evidence arrives three ways, and each document keeps its provenance:
+
+| Source | `method` | `derived` | Notes |
+|---|---|---|---|
+| Fixtures (`data/evidence/`) | — | — | replay mode |
+| Operator paste (`/admin`) | — | — | class declared by the operator as `Title \| class` |
+| Sherlock web (`researcher.py`) | — | — | URL, retrieval date, content hash |
+| SEC EDGAR (`registries.py`) | — | `true`/`false` | filings link to the real document |
+| Companies House | — | `true` | register, PSC, accounts history |
+| NZ Companies Register | `nzbn-api` / `public-register-html` | `true` | HTML fallback is labelled as such |
+
+## 7. The scoring boundary
+
+`scoring.assess(record, anchors)` is pure and deterministic. Anchors are integers −2..+2;
+each maps to a 0–10 scale; the total is the weighted mean over dimensions that carry
+evidence. Nothing in scoring consults a model.
+
+Verdict precedence, in order:
+
+1. **REJECTED** — a disqualifier whose `verified_by` is set. A human named them; the machine
+   does not reject.
+2. **PENDING_VERIFICATION** — a disqualifier exists with no verifier. Fail-closed: a machine
+   finding cannot end an assessment.
+3. **INDETERMINATE** — weighted coverage below `MIN_COVERAGE` (60%). No number is published.
+4. Otherwise a score band → `LOW_RISK` / `MODERATE_RISK` / `HIGH_RISK`.
+
+Every record carries `applied_rule`, e.g.
+`anchor-v1.5:verdict=indeterminate;rule=insufficient_coverage;coverage=0.17`.
+
+## 8. Determinism boundary
+
+| Layer | Deterministic | Notes |
+|---|---|---|
+| scoring, coverage, gate, precedence | **yes** | pure functions, pinned by golden anchors |
+| replay mode | **yes** | recorded anchors, no network, no model |
+| Sherlock's search + fetch | no | the web changes |
+| Sherlock's classifier | no | model judgement, bounded vocabulary, reason recorded |
+| Sherlock's proposal | no | model judgement |
+| Watson | no | model judgement |
+
+The reproducibility claim applies to the *control layer*, not to retrieval or inference.
+`EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole run deterministic.
+
+## 9. Module contracts
+
+| Module | Lines | Responsibility | Must not |
+|---|---|---|---|
+| `store.py` | 87 | in-memory records + evidence, seeded from fixtures | do I/O beyond the seed |
+| `scoring.py` | 198 | anchors → score → verdict; the pure core | call a model |
+| `llm.py` | 343 | provider transport, citation fence, Watson prompt | decide coverage |
+| `researcher.py` | 227 | discovery plan, fetch, classify, gap reporting | admit a page it could not read |
+| `registries.py` | 499 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
+| `runner.py` | 397 | stage sequencing, coverage gating, downgrade on refusal | let a stage silently pass |
+| `main.py` | 350 | HTTP surface, admin auth | hold business rules |
+
+## 10. Invariants
+
+These are the rules that must never break. Each has a test.
+
+1. A model may cite only evidence IDs it was given (`_validate`).
+2. A score with no source is refused; `null` is always permitted.
+3. A dimension with no qualifying evidence is never put to the model.
+4. An anchor Watson does not confirm becomes `null`, never a number.
+5. A validator that cannot run fails the job.
+6. A disqualifier cannot reject without a named human verifier.
+7. Below 60% weighted coverage, no score is published.
+8. `cost_usd` is measured or `null` — never a guess.
+9. Tests never touch the network or spend money (`conftest.py` scrubs provider keys).
+10. Coverage never comes from a model's opinion of what it had.
+11. A page that could not be fetched is not evidence.
+12. The rubric version is read from the rubric file, not hardcoded.
+
+## 11. Extension points
+
+**A new registry** — add a `*_documents(name)` function to `registries.py` returning
+`({documents}, gap_reason)`; documents need `title, issuer, date, url, kind, derived, body`.
+Wire it in `primary_sources()` behind a jurisdiction check. Sherlock will skip web searches
+for classes it already satisfied.
+
+**A new dimension** — add it to `data/anchors.json` with `weight`, `anchors` (−2..+2) and
+`requires`; add a search plan entry in `researcher.PLAN` for every class it requires
+(`test_every_required_class_has_a_search_plan` enforces this), and a weighted score will
+appear automatically.
+
+**A new provider** — add a `_call_<provider>` in `llm.py` returning
+`{data, usage, raw_model, cost_usd}` and a branch in `provider()`. OpenRouter is preferred
+because it reports per-call cost.
+
+## 12. Configuration
+
+| Variable | Default | Effect |
+|---|---|---|
+| `EVIDENCE_ADMIN_KEY` | none | required for every mutating route; 503 if unset |
+| `EVIDENCE_PROVIDER` | auto | `replay` \| `openrouter` \| `anthropic` |
+| `EVIDENCE_MODEL` | `anthropic/claude-sonnet-4.6` | producer model |
+| `EVIDENCE_VALIDATOR_MODEL` | = producer | Watson's model |
+| `EVIDENCE_MAX_TOKENS` | `2000` | per call |
+| `EVIDENCE_CONTACT_EMAIL` | placeholder | SEC EDGAR User-Agent (SEC asks for a contact) |
+| `OPENROUTER_API_KEY` | none | enables live mode, reports cost |
+| `ANTHROPIC_API_KEY` | none | direct alternative, no cost reported |
+| `TAVILY_API_KEY` | none | enables Sherlock's web search |
+| `COMPANIES_HOUSE_API_KEY` | none | UK register |
+| `COMPANIES_HOUSE_ENV` | `live` | `live` \| `sandbox` — a key works on exactly one |
+| `NZBN_API_KEY` | none | NZBN API v5; without it NZ uses the public register |
+
+Provider selection is `EVIDENCE_PROVIDER` → `OPENROUTER_API_KEY` → `ANTHROPIC_API_KEY` →
+`replay`. No key means no model call, ever.

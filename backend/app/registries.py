@@ -29,10 +29,13 @@ EDGAR_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik}.json"
 EDGAR_FILING = "https://www.sec.gov/Archives/edgar/data/{cik}/{acc}/{doc}"
 EDGAR_BROWSE = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type={form}"
 
-CH_SEARCH = "https://api.company-information.service.gov.uk/search/companies"
-CH_PROFILE = "https://api.company-information.service.gov.uk/company/{number}"
-CH_PSC = "https://api.company-information.service.gov.uk/company/{number}/persons-with-significant-control"
-CH_FILINGS = "https://api.company-information.service.gov.uk/company/{number}/filing-history"
+CH_BASE_LIVE = "https://api.company-information.service.gov.uk"
+CH_BASE_SANDBOX = "https://api-sandbox.company-information.service.gov.uk"
+# Paths only; the host is chosen at call time from COMPANIES_HOUSE_ENV.
+CH_SEARCH = "/search/companies"
+CH_PROFILE = "/company/{number}"
+CH_PSC = "/company/{number}/persons-with-significant-control"
+CH_FILINGS = "/company/{number}/filing-history"
 CH_PUBLIC = "https://find-and-update.company-information.service.gov.uk/company/{number}"
 
 # New Zealand — NZBN API v5 (free key, manual approval ~1 business day).
@@ -247,15 +250,25 @@ def ch_key() -> str:
     return os.getenv("COMPANIES_HOUSE_API_KEY", "")
 
 
+def ch_env() -> str:
+    """'live' or 'sandbox'. A key is valid on exactly one of them."""
+    return "sandbox" if (os.getenv("COMPANIES_HOUSE_ENV") or "live").lower().startswith("sand") else "live"
+
+
+def ch_base() -> str:
+    return CH_BASE_SANDBOX if ch_env() == "sandbox" else CH_BASE_LIVE
+
+
 def ch_available() -> bool:
     return bool(ch_key())
 
 
-def _ch_get(url: str, **params):
+def _ch_get(path: str, **params):
     if not ch_available():
         return None
     try:
-        r = httpx.get(url, params=params or None, timeout=60, auth=(ch_key(), ""))
+        r = httpx.get(ch_base() + path, params=params or None, timeout=60,
+                      auth=(ch_key(), ""))
         return r.json() if r.status_code == 200 else None
     except Exception:
         return None
@@ -266,6 +279,10 @@ def ch_documents(name: str) -> tuple[list[dict], str | None]:
         return [], "COMPANIES_HOUSE_API_KEY not configured — UK registry not consulted"
     found = _ch_get(CH_SEARCH, q=name, items_per_page=5)
     if not found or not found.get("items"):
+        if ch_env() == "sandbox":
+            return [], ("Companies House sandbox returned no results — the sandbox holds no "
+                        "register data, so a UK entity cannot be evidenced from it. Use the "
+                        "Live key from the same application.")
         return [], "no Companies House match"
     top = found["items"][0]
     number = top.get("company_number")
@@ -476,4 +493,7 @@ def primary_sources(entity: dict) -> dict:
         calls.append("Companies House and NZBN skipped (jurisdiction not UK or NZ)")
 
     return {"documents": docs, "gaps": gaps, "notes": calls, "available": {
-        "edgar": edgar_available(), "companies_house": ch_available(), "nzbn": nz_available()}}
+        "edgar": edgar_available(),
+        "companies_house": ch_available(),
+        "companies_house_env": ch_env(),
+        "nzbn": nz_available()}}

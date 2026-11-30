@@ -34,48 +34,57 @@ def load() -> None:
 
 
 def all_records() -> dict[str, dict]:
+    """Every counterparty record, keyed by id. Seeds on first call."""
     if not _records:
         load()
     return _records
 
 
 def get(cid: str) -> dict | None:
+    """One record by id, or None."""
     return all_records().get(cid)
 
 
 def evidence(eid: str) -> dict | None:
+    """One evidence document by id, or None."""
     if not _evidence:
         load()
     return _evidence.get(eid)
 
 
 def evidence_pool() -> list[dict]:
+    """Every evidence document, as a list."""
     if not _evidence:
         load()
     return list(_evidence.values())
 
 
 def add_evidence(doc: dict) -> dict:
+    """Add a document from the researcher or the operator. Must carry an id and a kind."""
     all_records()  # ensure the seed ran
     _evidence[doc["id"]] = doc
     return doc
 
 
 def add(record: dict) -> dict:
+    """Add a record produced by a run. Replaces any record with the same id."""
     all_records()[record["id"]] = record
     return record
 
 
 def reset() -> None:
+    """Return to the seeded fixtures and drop any corrections."""
     load()
     _corrections.clear()
 
 
 def add_correction(entry: dict) -> None:
+    """Log a correction against a record."""
     _corrections.append(entry)
 
 
 def corrections() -> list[dict]:
+    """Corrections from the global log plus those recorded on each record, newest first."""
     out = list(_corrections)
     for rec in all_records().values():
         for c in rec.get("corrections", []):

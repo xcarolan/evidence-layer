@@ -123,16 +123,42 @@ backend/
   app/scoring.py          deterministic scorer — the piece that must be right
   app/store.py            in-memory record store, seeded from fixtures
   app/runner.py           run engine: six stages, one call at a time
-  app/main.py             FastAPI: 8 pages, 12 API routes
-  tests/                  37 tests
+  app/llm.py              provider transport, citation fence, Watson prompt
+  app/researcher.py       Sherlock: discovery plan, fetch, classify
+  app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
+  app/main.py             FastAPI: 8 pages, 13 API routes
+  tests/                  89 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
+docs/
+  ARCHITECTURE.md         stages, agents, invariants, module contracts, config
+  API.md                  every route, with examples
+  DATA_MODEL.md           anchors, specs, evidence, records, jobs
 ```
 
-The console at `/admin` is the operator surface: it takes a specification from `data/specs.json`, walks it
-through research → propose → compute → validate → review → publish one stage per request, and appends the
-resulting record to the store. Running a counterparty mutates state, so those routes require the admin key.
+Six stages, in this order: **research → propose → validate → compute → review → publish**.
+Research is Sherlock finding evidence; propose is Sherlock choosing anchors; validate is
+Watson trying to break them; only then does code compute a score. Validation runs before
+scoring so a refused finding is never turned into a number.
+
+The console at `/admin` is the operator surface: it takes a specification, walks it through
+research → propose → validate → compute → review → publish one stage per request, and appends
+the resulting record to the store. Running a counterparty mutates state, so those routes
+require the admin key.
+
+### Where evidence comes from
+
+| Source | Jurisdiction | Needs a key | What it yields |
+|---|---|---|---|
+| SEC EDGAR | US | no | filer identity, XBRL financials, 10-K/10-Q filing indexes |
+| Companies House | UK | `COMPANIES_HOUSE_API_KEY` | register entry, PSC statement, accounts history |
+| NZ Companies Register | NZ | no (public page) | entity name, company number, NZBN, status |
+| NZBN API v5 | NZ | `NZBN_API_KEY` | the same, from the supported API |
+| Tavily web search | any | `TAVILY_API_KEY` | commentary, classified — rarely a primary document |
+
+Registries run first; Sherlock only web-searches the classes a registry did not settle. A
+register entry outranks a web page, and a dimension no source could evidence stays `null`.
 
 ### Live mode — assessing a real counterparty
 
