@@ -102,42 +102,53 @@ def test_a_clean_proposal_passes():
     assert llm._validate(good()["dimensions"], ANCHORS, ALLOWED) == []
 
 
+def _bundle():
+    """One document per dimension, each of the class that dimension requires."""
+    docs, ids = [], {}
+    for i, (dim, d) in enumerate(ANCHORS["dimensions"].items(), start=1):
+        eid = f"EV-{7000 + i}"
+        docs.append({"id": eid, "title": f"{dim} source", "issuer": "i", "date": "2026-01-01",
+                     "kind": d["requires"][0], "body": "body"})
+        ids[dim] = eid
+    return docs, ids
+
+
+def _proposal(ids, score=1):
+    return {"dimensions": {dim: {"score": score, "confidence": "medium", "summary": "ok",
+                                 "sources": [eid]} for dim, eid in ids.items()}}
+
+
 def test_propose_repairs_one_bad_response(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.setattr(llm, "available", lambda: True)
+    docs, ids = _bundle()
     calls = []
 
     def fake_call(system, user, model):
         calls.append(user)
         if len(calls) == 1:
-            bad = good()
+            bad = _proposal(ids)
             bad["dimensions"]["financial_stability"]["sources"] = ["EV-INVENTED"]
-            return {"data": bad, "usage": {"input_tokens": 10, "output_tokens": 5},
-                    "raw_model": "test-model"}
-        return {"data": good(), "usage": {"input_tokens": 12, "output_tokens": 6},
-                "raw_model": "test-model"}
+            return {"data": bad, "usage": {}, "raw_model": "test-model", "cost_usd": 0.0}
+        return {"data": _proposal(ids), "usage": {}, "raw_model": "test-model", "cost_usd": 0.0}
 
     monkeypatch.setattr(llm, "_call", fake_call)
-    res = llm.propose(ANCHORS, {"legal_name": "X", "jurisdiction": "GB", "sector": "s"},
-                      [{"id": i, "title": "t", "issuer": "i", "date": "2026-01-01",
-                        "kind": "k", "body": "b"} for i in ALLOWED])
+    res = llm.propose(ANCHORS, {"legal_name": "X", "jurisdiction": "GB", "sector": "s"}, docs)
     assert res["attempts"] == 2
     assert "EV-INVENTED" in calls[1]  # the repair turn names the violation
 
 
 def test_propose_gives_up_after_two_refusals(monkeypatch):
     monkeypatch.setattr(llm, "available", lambda: True)
+    docs, ids = _bundle()
 
     def always_bad(system, user, model):
-        bad = good()
+        bad = _proposal(ids)
         bad["dimensions"]["financial_stability"]["sources"] = ["EV-INVENTED"]
-        return {"data": bad, "usage": {}, "raw_model": "test-model"}
+        return {"data": bad, "usage": {}, "raw_model": "test-model", "cost_usd": 0.0}
 
     monkeypatch.setattr(llm, "_call", always_bad)
     with pytest.raises(llm.ProposalError):
-        llm.propose(ANCHORS, {"legal_name": "X", "jurisdiction": "GB", "sector": "s"},
-                    [{"id": i, "title": "t", "issuer": "i", "date": "2026-01-01",
-                      "kind": "k", "body": "b"} for i in ALLOWED])
+        llm.propose(ANCHORS, {"legal_name": "X", "jurisdiction": "GB", "sector": "s"}, docs)
 
 
 def test_no_key_means_replay_not_a_failed_call(monkeypatch):
@@ -152,6 +163,122 @@ def clean():
     runner.reset()
     yield
     runner.reset()
+
+
+def test_watson_downgrades_an_anchor_it_cannot_confirm(monkeypatch):
+    """The producer's own confidence must not survive an independent refusal."""
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+        "dimensions": {d: {"score": 1, "confidence": "high", "summary": "looks fine", "sources": ["EV-1"]}
+                       for d in dims},
+        "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
+        "evidence_ids": ["EV-1"]})
+    monkeypatch.setattr(llm, "validate_proposal", lambda anchors, entity, evidence, dims:
+                        {"checks": {d: {"verdict": "insufficient", "reason": "was never screened"}
+                                    for d in dims},
+                         "usage": {}, "cost_usd": 0.01, "model": "watson"})
+
+    spec = runner.create_spec({"legal_name": "T"}, [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    job = runner.create_job(spec["id"], mode="live")
+    runner.step(job["id"])   # research
+    runner.step(job["id"])   # propose
+    result = runner.step(job["id"])  # validate
+
+    assert result["event"]["ok"] is False
+    assert job["validation"]["downgraded"]
+    for dim in job["validation"]["downgraded"]:
+        assert spec["dimensions"][dim]["score"] is None
+        assert spec["dimensions"][dim]["producer_score"] == 1  # audit trail keeps it
+        assert "not upheld" in spec["dimensions"][dim]["summary"]
+
+
+def test_watson_confirmations_survive(monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+        "dimensions": {d: {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
+                       for d in dims},
+        "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
+        "evidence_ids": ["EV-1"]})
+    monkeypatch.setattr(llm, "validate_proposal", lambda anchors, entity, evidence, dims:
+                        {"checks": {d: {"verdict": "confirmed", "reason": "supported"}
+                                    for d in dims},
+                         "usage": {}, "cost_usd": 0.01, "model": "watson"})
+
+    spec = runner.create_spec({"legal_name": "T"}, [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    job = runner.create_job(spec["id"], mode="live")
+    runner.step(job["id"]); runner.step(job["id"]); result = runner.step(job["id"])
+    assert result["event"]["ok"] is True
+    assert job["validation"]["downgraded"] == []
+
+
+def test_a_validator_that_cannot_run_fails_the_job(monkeypatch):
+    """Silently passing an unvalidated proposal is the worst possible outcome."""
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+        "dimensions": {d: {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
+                       for d in dims},
+        "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
+        "evidence_ids": ["EV-1"]})
+
+    def boom(*a, **k):
+        raise llm.ProposalError("validator unavailable")
+
+    monkeypatch.setattr(llm, "validate_proposal", boom)
+    spec = runner.create_spec({"legal_name": "T"}, [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    job = runner.create_job(spec["id"], mode="live")
+    runner.step(job["id"]); runner.step(job["id"]); runner.step(job["id"])
+    assert job["status"] == "failed"
+
+
+def test_validation_runs_before_scoring():
+    """Watson must be able to stop a bad anchor before code turns it into a score."""
+    assert runner.STAGES.index("validate") < runner.STAGES.index("compute")
+
+
+def test_coverage_is_computed_from_document_class_not_model_opinion():
+    docs = [{"id": "EV-1", "kind": "attestation"}, {"id": "EV-2", "kind": "marketing"}]
+    cov = llm.coverage(ANCHORS, docs)
+    assert [e["id"] for e in cov["data_protection"]] == ["EV-1"]
+    assert cov["sanctions_adverse_media"] == []
+    assert cov["financial_stability"] == []
+
+
+def test_propose_is_never_asked_about_an_unqualified_dimension(monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda: True)
+    seen = {}
+
+    def fake_call(system, user, model):
+        seen["prompt"] = user
+        return {"data": {"dimensions": {"data_protection": {
+            "score": 1, "confidence": "medium", "summary": "ok", "sources": ["EV-1"]}}},
+            "usage": {}, "raw_model": "m", "cost_usd": 0.0}
+
+    monkeypatch.setattr(llm, "_call", fake_call)
+    res = llm.propose(ANCHORS, {"legal_name": "T", "jurisdiction": "US", "sector": "s"},
+                      [{"id": "EV-1", "title": "SOC 2", "issuer": "i", "date": "2026-01-01",
+                        "kind": "attestation", "body": "SOC 2 Type II, report available."}])
+    assert list(res["dimensions"]) == ["data_protection"]
+    assert "sanctions_adverse_media" not in seen["prompt"]
+
+
+def test_no_qualifying_evidence_means_no_model_call(monkeypatch):
+    monkeypatch.setattr(llm, "available", lambda: True)
+
+    def never(system, user, model):
+        raise AssertionError("the model must not be called")
+
+    monkeypatch.setattr(llm, "_call", never)
+    res = llm.propose(ANCHORS, {"legal_name": "T"}, [{"id": "EV-9", "title": "x", "issuer": "i",
+                                                      "date": "2026-01-01", "kind": "marketing",
+                                                      "body": "b"}])
+    assert res["dimensions"] == {}
+    assert res["attempts"] == 0
 
 
 def test_a_supplied_counterparty_becomes_a_runnable_spec():

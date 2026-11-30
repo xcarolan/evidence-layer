@@ -267,12 +267,13 @@ def admin_create_entity(payload: dict):
     """
     entity = (payload or {}).get("entity") or {}
     documents = (payload or {}).get("documents") or []
+    research = bool((payload or {}).get("research"))
     if not entity.get("legal_name"):
         raise HTTPException(422, "entity.legal_name is required")
-    if not documents:
-        raise HTTPException(422, "at least one document is required")
+    if not documents and not research:
+        raise HTTPException(422, "supply at least one document, or set research=true")
     try:
-        spec = runner.create_spec(entity, documents)
+        spec = runner.create_spec(entity, documents, research=research)
     except ValueError as e:
         raise HTTPException(422, str(e))
     return spec

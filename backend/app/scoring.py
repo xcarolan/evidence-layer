@@ -14,7 +14,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-ANCHOR_VERSION = "anchor-v1.3"
+# Read from the rubric itself. A hardcoded constant silently went stale when the anchors
+# were revised, so every applied_rule string cited a version that no longer matched the file.
+ANCHOR_VERSION = json.loads(
+    (Path(__file__).resolve().parents[2] / "data" / "anchors.json").read_text()
+).get("version", "anchor-unknown")
 
 # A dimension contributes to the overall only if it carries evidence. Below this
 # share of the total weight the record is INDETERMINATE rather than scored on a

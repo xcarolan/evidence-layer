@@ -177,11 +177,16 @@ async function addAndRun() {
   if (!key()) { alert('Set the admin key first.'); return; }
 
   const blocks = raw.split(/\n\s*---\s*\n/).map(b => b.trim()).filter(Boolean);
+  // First line is "Title | evidence-class". The class is what the rubric checks against,
+  // so the operator declares it — the model is never asked to classify its own evidence.
   const documents = blocks.map(b => {
     const lines = b.split('\n');
-    const title = (lines[0] || 'Document').slice(0, 140);
+    const head = (lines[0] || 'Document');
+    const parts = head.split('|');
+    const title = parts[0].trim().slice(0, 140) || 'Document';
+    const kind = (parts[1] || 'unclassified').trim();
     const body = lines.slice(1).join('\n').trim() || title;
-    return {title: title, body: body, issuer: 'supplied', kind: 'supplied'};
+    return {title: title, body: body, kind: kind, issuer: 'supplied'};
   });
 
   const r = await fetch('/api/admin/entities', {

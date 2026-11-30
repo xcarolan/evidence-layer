@@ -17,19 +17,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import store
-from . import llm
+from . import llm, researcher
 from .scoring import ANCHOR_VERSION, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
 ANCHORS = load_anchors(BASE / "data" / "anchors.json")
 
-STAGES = ("research", "propose", "compute", "validate", "review", "publish")
+STAGES = ("research", "propose", "validate", "compute", "review", "publish")
 
 STAGE_LABELS = {
-    "research": "Research — gather documents and record their provenance",
-    "propose": "Propose — choose an anchor per dimension, cite sources",
-    "compute": "Compute — code turns anchors into the score and verdict",
-    "validate": "Validate — look for a summary that contradicts its own anchor",
+    "research": "Research — register the supplied documents and record their provenance",
+    "propose": "Propose (Sherlock) — choose an anchor per dimension, cite sources",
+    "validate": "Validate (Watson) — an independent pass tries to break each anchor",
+    "compute": "Compute — code turns surviving anchors into the score and verdict",
     "review": "Review — route to a human queue; attestations recorded per field",
     "publish": "Publish — record becomes visible with its rule and trace attached",
 }
@@ -80,14 +80,16 @@ def create_job(spec_id: str, actor: str = "operator", mode: str | None = None) -
     return job
 
 
-def create_spec(entity: dict, documents: list[dict]) -> dict:
-    """Add a counterparty and its evidence at runtime — the "real company" path.
+def create_spec(entity: dict, documents: list[dict] | None = None,
+                research: bool = False) -> dict:
+    """Add a counterparty at runtime.
 
-    Documents are stored first, then the spec cites the generated identifiers, so the
-    citation boundary in llm.propose() has something real to check against.
+    Either the operator supplies documents, or `research=True` lets the Sherlock pass go and
+    find public evidence itself. Both paths produce evidence rows with real provenance.
     """
-    if not documents:
-        raise ValueError("at least one evidence document is required")
+    documents = documents or []
+    if not documents and not research:
+        raise ValueError("supply at least one document, or set research=True")
     ids = []
     for i, doc in enumerate(documents, start=1):
         eid = f"EV-L{int(datetime.now(timezone.utc).timestamp()) % 100000}{i}"
@@ -112,6 +114,7 @@ def create_spec(entity: dict, documents: list[dict]) -> dict:
                              "no_evidence": False} for dim in ANCHORS["dimensions"]},
         "disqualifier_candidates": [],
         "live": True,
+        "research": research,
         "document_ids": ids,
     }
     SPECS.append(spec_dict)
@@ -144,7 +147,30 @@ def step(job_id: str) -> dict:
 
     if stage == "research":
         cited = sorted({e for d in s["dimensions"].values() for e in d.get("sources", [])})
-        if job["mode"] == "live":
+        if job["mode"] == "live" and s.get("research"):
+            if not researcher.available():
+                job["status"] = "failed"
+                return {"job": job,
+                        "event": _event(job, stage,
+                                        "research requested but no search provider is configured "
+                                        "(TAVILY_API_KEY)", ok=False),
+                        "done": True}
+            found = researcher.research(s, ANCHORS)
+            ids = []
+            for i, doc in enumerate(found["documents"], start=1):
+                eid = f"EV-R{int(datetime.now(timezone.utc).timestamp()) % 100000}{i}"
+                store.add_evidence({**doc, "id": eid})
+                ids.append(eid)
+            s["document_ids"] = ids
+            job["research"] = {"gaps": found["gaps"], "searched": found["searched"],
+                               "documents": len(ids)}
+            qual = [d for d in found["documents"] if d["kind"] != "unclassified"]
+            detail = (f"researched {len(found['searched'])} evidence class(es) · "
+                      f"{len(ids)} page(s) read · {len(qual)} classified as primary documents · "
+                      f"{len(found['gaps'])} class(es) not found")
+            ev = _event(job, stage, detail, ok=bool(qual), sources=ids,
+                        gaps=found["gaps"])
+        elif job["mode"] == "live":
             # Nothing is retrieved. Say so, rather than borrowing the vocabulary of a
             # stage that does not exist in this build.
             detail = (f"{len(cited)} supplied document(s) registered — no retrieval performed "
@@ -160,8 +186,14 @@ def step(job_id: str) -> dict:
         if job["mode"] == "live":
             docs = [store.evidence(e) for e in s.get("document_ids", [])]
             docs = [d for d in docs if d]
+            # Coverage is decided here, from the document classes supplied and the rubric's
+            # requirement per dimension. A dimension with no qualifying evidence is never
+            # put to the model, so it cannot be talked into an anchor.
+            cov = llm.coverage(ANCHORS, docs)
+            asked = [d for d in ANCHORS["dimensions"] if cov[d]]
+            missing = [d for d in ANCHORS["dimensions"] if not cov[d]]
             try:
-                res = llm.propose(ANCHORS, s, docs)
+                res = llm.propose(ANCHORS, s, docs, dims=asked)
             except llm.ProposalError as e:
                 job["status"] = "failed"
                 return {"job": job,
@@ -179,6 +211,16 @@ def step(job_id: str) -> dict:
                 }
                 for dim, d in res["dimensions"].items()
             }
+            for dim in missing:
+                req = ANCHORS["dimensions"][dim].get("requires") or []
+                s["dimensions"][dim] = {
+                    "score": None,
+                    "confidence": "n/a",
+                    "summary": ("No qualifying evidence supplied — this dimension requires "
+                                f"{', '.join(req)}. Not put to the model."),
+                    "sources": [],
+                    "no_evidence": True,
+                }
             usage = res.get("usage") or {}
             job["proposal"] = {
                 "model": res["model"],
@@ -192,7 +234,9 @@ def step(job_id: str) -> dict:
                 f"live proposal · {res['model']} · attempt {res['attempts']} · "
                 f"{job['proposal']['input_tokens'] or '?'} in / "
                 f"{job['proposal']['output_tokens'] or '?'} out tokens · "
-                f"${job['proposal']['cost_usd']:.4f} · citations verified against the supplied bundle"
+                f"${job['proposal']['cost_usd']:.4f} · "
+                f"{len(asked)} of {len(ANCHORS['dimensions'])} dimension(s) had qualifying "
+                f"evidence; {len(missing)} not put to the model"
             )
             ev = _event(job, stage, detail, proposal=res["dimensions"],
                         model=res["model"], prompt_hash=res["prompt_hash"])
@@ -220,10 +264,56 @@ def step(job_id: str) -> dict:
         ev = _event(job, stage, detail, rule=a["applied_rule"])
 
     elif stage == "validate":
-        flags = _validate(s)
-        detail = (f"{len(flags)} contradiction(s) raised — triage signal, not a gate"
-                  if flags else "no known contradiction pattern matched")
-        ev = _event(job, stage, detail, ok=not flags, flags=flags)
+        if job["mode"] == "live" and job.get("proposal"):
+            docs = [d for d in (store.evidence(e) for e in s.get("document_ids", [])) if d]
+            try:
+                check = llm.validate_proposal(ANCHORS, s, docs, s["dimensions"])
+            except llm.ProposalError as e:
+                # A validator that cannot run must not silently pass the producer's work.
+                job["status"] = "failed"
+                return {"job": job,
+                        "event": _event(job, stage, f"validation could not run: {e}", ok=False),
+                        "done": True}
+
+            checks = check["checks"]
+            downgraded, upheld = [], []
+            for dim, verdict in list(checks.items()):
+                v = str((verdict or {}).get("verdict", "")).lower()
+                if dim not in s["dimensions"] or s["dimensions"][dim].get("score") is None:
+                    continue
+                if v == "confirmed":
+                    upheld.append(dim)
+                    continue
+                downgraded.append((dim, v, (verdict or {}).get("reason", "")))
+                # Fail closed: a challenged anchor stops being a number. The producer's
+                # original anchor is kept in the audit trail, not in the score.
+                s["dimensions"][dim] = {
+                    **s["dimensions"][dim],
+                    "producer_score": s["dimensions"][dim].get("score"),
+                    "score": None,
+                    "validator_verdict": v,
+                    "summary": (f"[Watson: {v}] {verdict.get('reason', '')} "
+                                f"Original anchor {s['dimensions'][dim].get('score')} not upheld."),
+                    "no_evidence": True,
+                }
+            job["validation"] = {
+                "model": check.get("model"),
+                "cost_usd": check.get("cost_usd") or 0.0,
+                "upheld": upheld,
+                "downgraded": [d for d, _, _ in downgraded],
+            }
+            cost = (job.get("proposal") or {}).get("cost_usd") or 0.0
+            job.setdefault("proposal", {})["cost_usd"] = round(cost + (check.get("cost_usd") or 0.0), 6)
+            detail = (f"independent pass · {check.get('model')} · {len(upheld)} upheld · "
+                      f"{len(downgraded)} refused and set to null")
+            if downgraded:
+                detail += " (" + ", ".join(f"{d}: {v}" for d, v, _ in downgraded) + ")"
+            ev = _event(job, stage, detail, ok=not downgraded, checks=checks)
+        else:
+            flags = _validate(s)
+            detail = (f"{len(flags)} contradiction(s) raised — triage signal, not a gate"
+                      if flags else "no known contradiction pattern matched")
+            ev = _event(job, stage, detail, ok=not flags, flags=flags)
 
     elif stage == "review":
         pending = [k for k in s["dimensions"]]

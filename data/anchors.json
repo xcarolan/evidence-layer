@@ -1,5 +1,5 @@
 {
-  "version": "anchor-v1.3",
+  "version": "anchor-v1.4",
   "ratified": "2026-10-02",
   "dimensions": {
     "financial_stability": {
@@ -11,7 +11,12 @@
         "0": "Mixed financial signals \u2014 some headroom, but a qualifying concern such as thin disclosure, a covenant close to its limit, or a declining margin",
         "1": "Clean going-concern basis; no covenant breach; adequate headroom",
         "2": "Clean opinion, improving margins, headroom above sector median"
-      }
+      },
+      "requires": [
+        "financial_statements",
+        "audited_accounts",
+        "credit_report"
+      ]
     },
     "sanctions_adverse_media": {
       "weight": 4,
@@ -22,7 +27,11 @@
         "0": "Screened against consolidated lists, but with an unresolved item \u2014 a potential match pending adjudication, or partial list coverage",
         "1": "Screened against consolidated lists; no unresolved matches",
         "2": "Screened, no matches, plus evidence of an independent compliance programme"
-      }
+      },
+      "requires": [
+        "sanctions_screening",
+        "adverse_media_search"
+      ]
     },
     "data_protection": {
       "weight": 2,
@@ -33,7 +42,12 @@
         "0": "Controls asserted but not independently attested \u2014 self-declared, or the attestation has lapsed",
         "1": "Current independent attestation covering the relevant controls",
         "2": "Current attestation plus a published incident-response test result"
-      }
+      },
+      "requires": [
+        "attestation",
+        "security_assessment",
+        "certification_portal"
+      ]
     },
     "ownership_transparency": {
       "weight": 2,
@@ -44,7 +58,11 @@
         "0": "Ownership partially disclosed \u2014 some holders identified, structure not fully traceable from the records supplied",
         "1": "Beneficial owners disclosed and consistent with the register",
         "2": "Disclosed, verified against register, and no change in 24 months"
-      }
+      },
+      "requires": [
+        "registry_extract",
+        "ownership_filing"
+      ]
     },
     "operational_resilience": {
       "weight": 1,
@@ -55,8 +73,13 @@
         "0": "Continuity arrangements described but unverified \u2014 no test evidence either way",
         "1": "Tested continuity plan; concentration disclosed and bounded",
         "2": "Tested plan with evidenced recovery objectives met in the last cycle"
-      }
+      },
+      "requires": [
+        "continuity_plan",
+        "sla_terms",
+        "service_contract"
+      ]
     }
   },
-  "notes": "Zero is a real anchor meaning the evidence supports a middling assessment. It must never mean 'no data'. A dimension with no evidence addressing it scores null and is excluded from coverage \u2014 that rule is enforced in code, not left to the model's judgement."
+  "notes": "Each dimension declares the evidence classes that can satisfy it. Coverage is computed in code from the bundle's document classes before the model is called, and a dimension with no qualifying evidence is set to null without being asked about. The model's own statement of what it had is never trusted."
 }

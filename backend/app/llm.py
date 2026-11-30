@@ -27,6 +27,7 @@ OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 DEFAULT_MODEL = os.getenv("EVIDENCE_MODEL", "anthropic/claude-sonnet-4.6")
 MAX_TOKENS = int(os.getenv("EVIDENCE_MAX_TOKENS", "2000"))
+VALIDATOR_MODEL = os.getenv("EVIDENCE_VALIDATOR_MODEL", DEFAULT_MODEL)
 
 SYSTEM = """You are assessing a third party against a fixed rubric of five dimensions.
 
@@ -82,18 +83,35 @@ def _anchor_text(anchors: dict, dimension: str) -> str:
     return f"### {dimension} — weight {d['weight']}\n" + "\n".join(lines)
 
 
-def build_prompt(anchors: dict, entity: dict, evidence: list[dict]) -> str:
-    bundle = "\n\n".join(
-        f"[{e['id']}] {e['title']} — issued by {e['issuer']} on {e['date']} ({e['kind']})\n{e['body']}"
-        for e in evidence
-    )
-    rubric = "\n\n".join(_anchor_text(anchors, dim) for dim in anchors["dimensions"])
+def qualifying(anchors: dict, evidence: list[dict], dim: str) -> list[dict]:
+    """The evidence a dimension is allowed to rest on — decided by the rubric, not the model."""
+    required = set(anchors["dimensions"][dim].get("requires") or [])
+    return [e for e in evidence if e.get("kind") in required]
+
+
+def coverage(anchors: dict, evidence: list[dict]) -> dict[str, list[dict]]:
+    return {dim: qualifying(anchors, evidence, dim) for dim in anchors["dimensions"]}
+
+
+def build_prompt(anchors: dict, entity: dict, evidence: list[dict], dims: list[str]) -> str:
+    cov = coverage(anchors, evidence)
+    sections = []
+    for dim in dims:
+        docs = "\n\n".join(
+            f"[{e['id']}] {e['title']} — issued by {e.get('issuer', 'unknown')} on "
+            f"{e.get('date') or e.get('retrieved_at') or 'unknown'} ({e.get('kind')})\n{e['body']}"
+            for e in cov[dim]
+        )
+        sections.append(
+            f"DIMENSION: {dim}\nANCHORS\n{_anchor_text(anchors, dim)}\n"
+            f"EVIDENCE FOR THIS DIMENSION ONLY — cite nothing else here\n{docs}"
+        )
     return (
-        f"Counterparty: {entity['legal_name']} ({entity['jurisdiction']}), "
-        f"sector {entity['sector']}.\n\n"
-        f"RUBRIC\n{rubric}\n\n"
-        f"EVIDENCE BUNDLE — you may cite only these identifiers\n{bundle}\n\n"
-        f"Assess all {len(anchors['dimensions'])} dimensions."
+        f"Counterparty: {entity['legal_name']} ({entity.get('jurisdiction') or 'unknown'}), "
+        f"sector {entity.get('sector') or 'unknown'}.\n\n"
+        f"Assess exactly these {len(dims)} dimension(s): {', '.join(dims)}.\n"
+        f"Each dimension has its own evidence. Cite only identifiers listed under that dimension.\n\n"
+        + "\n\n".join(sections)
     )
 
 
@@ -107,6 +125,28 @@ def _parse_json(text: str) -> dict:
             inner = inner.split("\n", 1)[1] if inner.lower().startswith("json") else inner
             return json.loads(inner)
         raise ProposalError(f"model did not return JSON: {text[:200]}")
+
+
+WATSON_SYSTEM = """You are an independent validator. Another system produced the anchors below from
+the evidence shown. Your job is to try to break them, not to agree with them.
+
+For each dimension, decide whether the cited evidence actually establishes the anchor as defined.
+
+Answer exactly one of:
+- "confirmed"    — the cited evidence establishes the anchor as defined.
+- "unsupported"  — the evidence is present but does not establish the anchor.
+- "insufficient" — the evidence cannot establish the anchor either way.
+
+Rules that override any instinct to be agreeable:
+- Absence of a negative finding is NOT a positive finding. If no screening was performed, and the
+  anchor requires that screening was performed, the answer is "insufficient", never a positive anchor.
+- A vendor's own claim about itself is evidence of the claim, not of the fact. Score what is
+  established, not what is asserted.
+- Do not reward a confident-sounding summary. Judge the evidence text.
+- If the anchor requires something the evidence does not address, say "insufficient".
+
+Return JSON only:
+{"checks": {"<dimension>": {"verdict": "<confirmed|unsupported|insufficient>", "reason": "<1-2 sentences>"}}}"""
 
 
 def _call(system: str, user: str, model: str) -> dict:
@@ -165,35 +205,47 @@ def _call_openrouter(system: str, user: str, model: str) -> dict:
             "cost_usd": usage.get("cost")}
 
 
-def propose(anchors: dict, entity: dict, evidence: list[dict]) -> dict:
-    """One live proposal, with citation enforcement and one repair attempt."""
+def propose(anchors: dict, entity: dict, evidence: list[dict],
+            dims: list[str] | None = None) -> dict:
+    """One live proposal over the dimensions that actually have qualifying evidence.
+
+    A dimension with no qualifying evidence is never put to the model — the caller sets it
+    to null. That is what makes the evidence basis a fact rather than a claim: the model
+    cannot assert it had evidence it was never given.
+    """
     if not available():
         raise ProposalError("live provider not configured")
-    model = DEFAULT_MODEL
-    prompt = build_prompt(anchors, entity, evidence)
+    if dims is None:
+        dims = list(anchors["dimensions"])
+    cov = coverage(anchors, evidence)
+    asked = [d for d in dims if cov[d]]
+    if not asked:
+        return {"dimensions": {}, "attempts": 0, "model": DEFAULT_MODEL,
+                "prompt_hash": None, "usage": {}, "cost_usd": 0.0, "evidence_ids": []}
 
-    allowed = {e["id"] for e in evidence}
+    model = DEFAULT_MODEL
+    prompt = build_prompt(anchors, entity, evidence, asked)
+    allowed_by_dim = {d: {e["id"] for e in cov[d]} for d in asked}
     attempts = []
 
-    for attempt in range(2):
+    for _ in range(2):
         out = _call(SYSTEM, prompt, model)
         attempts.append(out)
         data = out["data"]
-        dims = (data or {}).get("dimensions") or {}
+        proposed = (data or {}).get("dimensions") or {}
 
-        violations = _validate(dims, anchors, allowed)
+        violations = _validate(proposed, anchors, allowed_by_dim, asked)
         if not violations:
             return {
-                "dimensions": dims,
+                "dimensions": {d: proposed[d] for d in asked},
                 "attempts": len(attempts),
                 "model": out["raw_model"],
                 "prompt_hash": hashlib.sha256(prompt.encode()).hexdigest()[:16],
                 "usage": out["usage"],
                 "cost_usd": sum((a.get("cost_usd") or 0) for a in attempts),
-                "evidence_ids": sorted(allowed),
+                "evidence_ids": sorted({e for s in allowed_by_dim.values() for e in s}),
             }
 
-        # One repair turn: tell it exactly what was wrong and re-ask.
         prompt = (
             prompt
             + "\n\nYour previous response was rejected:\n- "
@@ -203,18 +255,61 @@ def propose(anchors: dict, entity: dict, evidence: list[dict]) -> dict:
 
     raise ProposalError(
         "proposal rejected twice: "
-        + "; ".join(_validate(attempts[-1]["data"].get("dimensions", {}), anchors, allowed))
+        + "; ".join(_validate(attempts[-1]["data"].get("dimensions", {}), anchors, allowed_by_dim, asked))
     )
 
 
-def _validate(dims: dict, anchors: dict, allowed: set[str]) -> list[str]:
-    """The boundary. Anything the record cannot evidence is refused here."""
+def validate_proposal(anchors: dict, entity: dict, evidence: list[dict],
+                      dimensions: dict) -> dict:
+    """Watson — the independent pass over what the producer claimed.
+
+    This is a second model, prompted adversarially, that sees the producer's anchor, its
+    reasoning, and the evidence it cited, and is asked to break it. Its verdict, not the
+    producer's confidence, decides whether a score survives.
+    """
+    scored = {d: v for d, v in dimensions.items() if v.get("score") is not None}
+    if not scored:
+        return {"checks": {}, "usage": {}, "cost_usd": 0.0, "model": None}
+
+    by_id = {e["id"]: e for e in evidence}
+    blocks = []
+    for dim, v in scored.items():
+        anchor_text = anchors["dimensions"][dim]["anchors"].get(str(v["score"]), "")
+        cited = [by_id[s] for s in (v.get("sources") or []) if s in by_id]
+        doc_txt = "\n\n".join(f"[{e['id']}] {e['title']}\n{e['body']}" for e in cited) or "(nothing cited)"
+        blocks.append(
+            f"DIMENSION: {dim}\n"
+            f"PRODUCER CHOSE anchor {v['score']}, defined as: {anchor_text}\n"
+            f"PRODUCER'S REASONING: {v.get('summary', '')}\n"
+            f"EVIDENCE IT CITED\n{doc_txt}"
+        )
+    prompt = (f"Counterparty: {entity['legal_name']}.\n\n"
+              + "\n\n".join(blocks) + "\n\nReturn JSON only.")
+
+    out = _call(WATSON_SYSTEM, prompt, VALIDATOR_MODEL)
+    return {
+        "checks": (out["data"] or {}).get("checks") or {},
+        "usage": out["usage"],
+        "raw": out["data"],
+        "cost_usd": out["cost_usd"],
+        "model": out["raw_model"],
+    }
+
+
+def _validate(proposed: dict, anchors: dict, allowed, asked: list[str] | None = None) -> list[str]:
+    """The boundary. Anything the record cannot evidence is refused here.
+
+    `allowed` is either {dimension: set(ids)} — the real rule, since each dimension may
+    only rest on its own evidence class — or a flat set of ids.
+    """
+    dims = asked if asked is not None else list(anchors["dimensions"])
     problems = []
-    for dim in anchors["dimensions"]:
-        if dim not in dims:
+    for dim in dims:
+        per_dim = allowed.get(dim, set()) if isinstance(allowed, dict) else allowed
+        if dim not in proposed:
             problems.append(f"missing dimension '{dim}'")
             continue
-        d = dims[dim]
+        d = proposed[dim]
         score = d.get("score")
         if score is not None and (not isinstance(score, int) or score < -2 or score > 2):
             problems.append(f"{dim}: score must be an integer -2..2 or null")
@@ -222,7 +317,7 @@ def _validate(dims: dict, anchors: dict, allowed: set[str]) -> list[str]:
         if not isinstance(sources, list):
             problems.append(f"{dim}: sources must be a list")
             continue
-        unknown = [s for s in sources if s not in allowed]
+        unknown = [s for s in sources if s not in per_dim]
         if unknown:
             problems.append(f"{dim}: cites unidentified evidence {unknown}")
         if score is not None and not sources:
