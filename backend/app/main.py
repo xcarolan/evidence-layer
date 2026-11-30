@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from html import escape as _html_escape
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -30,6 +32,64 @@ DISQUALIFIERS = json.loads((DATA / "disqualifiers.json").read_text())
 app = FastAPI(title="Evidence Layer", version="1.0.0")
 app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE / "frontend" / "templates"))
+
+
+def _md_inline(s: str) -> str:
+    """Inline markdown — bold, italic, code, links. Input is HTML-escaped first."""
+    s = _html_escape(s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+    return s
+
+
+def md(text: str) -> str:
+    """Markdown-lite -> HTML for evidence bodies: paragraphs, headers, lists.
+
+    Fixture bodies are plain prose; researched bodies are extracted markdown. Both come
+    out as separated blocks instead of one dense paragraph, without any HTML injection.
+    """
+    if not text:
+        return ""
+    html = []
+    in_ul = in_ol = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            if in_ul:
+                html.append("</ul>"); in_ul = False
+            if in_ol:
+                html.append("</ol>"); in_ol = False
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            if in_ul: html.append("</ul>"); in_ul = False
+            if in_ol: html.append("</ol>"); in_ol = False
+            lvl = len(m.group(1))
+            html.append(f"<h{lvl}>{_md_inline(m.group(2))}</h{lvl}>")
+            continue
+        m = re.match(r"^[-*+]\s+(.*)$", line)
+        if m:
+            if in_ol: html.append("</ol>"); in_ol = False
+            if not in_ul: html.append("<ul>"); in_ul = True
+            html.append(f"<li>{_md_inline(m.group(1))}</li>")
+            continue
+        m = re.match(r"^\d+[.)]\s+(.*)$", line)
+        if m:
+            if in_ul: html.append("</ul>"); in_ul = False
+            if not in_ol: html.append("<ol>"); in_ol = True
+            html.append(f"<li>{_md_inline(m.group(1))}</li>")
+            continue
+        if in_ul: html.append("</ul>"); in_ul = False
+        if in_ol: html.append("</ol>"); in_ol = False
+        html.append(f"<p>{_md_inline(line)}</p>")
+    if in_ul: html.append("</ul>")
+    if in_ol: html.append("</ol>")
+    return "".join(html)
+
+
+templates.env.filters["md"] = md
 
 # C10 — the kill switch. Config, not code: the state is recorded, reversible, and
 # persisted to disk so a restart does not silently re-arm a switch that was thrown.

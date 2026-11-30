@@ -274,3 +274,14 @@ def test_verify_disqualifier_route(client):
     assert r.status_code == 200
     assert r.json()["verdict"] == "REJECTED"
     assert store.get("CP-0002")["disqualifier_candidates"][0]["verified_by"] == "tester"
+
+def test_markdown_lite_renders_evidence_bodies():
+    html = app_module.md("## H\n\n**bold** and *italic* and `code`\n\n- a\n- b\n\n1. one")
+    assert "<h2>H</h2>" in html
+    assert "<strong>bold</strong>" in html
+    assert "<em>italic</em>" in html
+    assert "<code>code</code>" in html
+    assert "<ul>" in html and "<li>a</li>" in html
+    assert "<ol>" in html and "<li>one</li>" in html
+    # no HTML injection
+    assert "<script>" not in app_module.md("<script>x</script>")
