@@ -187,6 +187,8 @@ export ANTHROPIC_API_KEY=...       # direct, no cost reported
 export EVIDENCE_MODEL=anthropic/claude-sonnet-4.6   # optional
 ```
 
+Or put them in a `.env` file (copy `.env.example`) — `run.sh` loads it automatically, and `.env` is gitignored.
+
 You supply the evidence. By default Sherlock performs no retrieval — it says so explicitly — and the
 model may only cite the document identifiers it was given — a proposal that invents a source is rejected and
 re-asked once, then refused. Set `research=true` when creating the entity to let Sherlock web-search and query the registries instead. The aggregate is still computed in code, and the fail-closed gate still applies:

@@ -237,7 +237,7 @@ document.getElementById('addrun').addEventListener('click', addAndRun);
 fetch('/api/admin/specs').then(r => r.json()).then(d => {
   document.getElementById('modelinfo').textContent = d.live_available
     ? 'live mode · ' + d.model + ' · proposals are real model calls, reproducible best-effort (temperature 0, fixed seed)'
-    : 'replay mode · set ANTHROPIC_API_KEY to enable live proposals';
+    : 'replay mode · set OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to enable live proposals';
 });
 
 if (key()) stateEl().textContent = 'key set (' + key().slice(0,4) + '…)';
