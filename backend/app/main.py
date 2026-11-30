@@ -19,6 +19,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from . import disqualifiers, gate, llm, runner, store
 from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
@@ -51,7 +52,7 @@ def md(text: str) -> str:
     out as separated blocks instead of one dense paragraph, without any HTML injection.
     """
     if not text:
-        return ""
+        return Markup("")
     html = []
     in_ul = in_ol = False
     for raw in text.splitlines():
@@ -86,7 +87,7 @@ def md(text: str) -> str:
         html.append(f"<p>{_md_inline(line)}</p>")
     if in_ul: html.append("</ul>")
     if in_ol: html.append("</ol>")
-    return "".join(html)
+    return Markup("".join(html))
 
 
 templates.env.filters["md"] = md

@@ -285,3 +285,9 @@ def test_markdown_lite_renders_evidence_bodies():
     assert "<ol>" in html and "<li>one</li>" in html
     # no HTML injection
     assert "<script>" not in app_module.md("<script>x</script>")
+
+def test_evidence_page_renders_body_as_html(client):
+    r = client.get("/evidence/EV-1001")
+    assert r.status_code == 200
+    assert "<p>" in r.text           # the md filter output must not be auto-escaped
+    assert "&lt;p&gt;" not in r.text
