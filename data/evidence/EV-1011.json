@@ -3,6 +3,6 @@
   "title": "Ownership structure diagram and register extract",
   "issuer": "Meridian Field Holdings",
   "date": "2026-08-30",
-  "kind": "register",
-  "body": "Four-tier holding structure: operating company \u2192 Malta holding \u2192 Cyprus holding \u2192 BVI company. Ultimate beneficial owner not disclosed at any register in the chain."
+  "kind": "ownership_filing",
+  "body": "Four-tier holding structure: operating company → Malta holding → Cyprus holding → BVI company. Ultimate beneficial owner not disclosed at any register in the chain."
 }

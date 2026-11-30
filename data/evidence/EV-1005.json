@@ -3,6 +3,6 @@
   "title": "ISO 27001 certificate",
   "issuer": "Bureau Veritas Certification",
   "date": "2026-01-15",
-  "kind": "certificate",
+  "kind": "certification_portal",
   "body": "ISO/IEC 27001:2022 certification covering hosted data services. Scope includes production infrastructure, change management and incident management. Valid to 2029-01-14. Surveillance audit passed 2026-01-08."
 }

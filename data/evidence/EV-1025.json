@@ -3,6 +3,6 @@
   "title": "Penetration test summary",
   "issuer": "Redpoint Security",
   "date": "2025-04-02",
-  "kind": "report",
+  "kind": "security_assessment",
   "body": "External testing completed 2025-04. Two high findings, both open at report date. No evidence of remediation supplied since."
 }

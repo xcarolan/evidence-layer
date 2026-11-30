@@ -3,6 +3,6 @@
   "title": "Consolidated screening result",
   "issuer": "Aperture Screening Ltd",
   "date": "2026-09-30",
-  "kind": "screening",
+  "kind": "sanctions_screening",
   "body": "Screened against EU consolidated, OFAC SDN, UN and UK sanctions lists. Zero true matches. Four false positives dismissed with documented rationale. Entity and two named beneficial owners screened."
 }

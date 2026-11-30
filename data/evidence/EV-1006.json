@@ -3,6 +3,6 @@
   "title": "Incident response exercise report",
   "issuer": "Halcyon Data Services Ltd",
   "date": "2026-07-22",
-  "kind": "report",
+  "kind": "continuity_plan",
   "body": "Tabletop and live failover exercise. Recovery time objective 4h met in 3h12m. One finding: out-of-date contact list, remediated 2026-07-25."
 }

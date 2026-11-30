@@ -3,6 +3,6 @@
   "title": "Business continuity test summary",
   "issuer": "Ardent Capital Partners",
   "date": "2026-05-14",
-  "kind": "report",
+  "kind": "continuity_plan",
   "body": "Continuity plan tested at secondary site. Recovery objectives met for two of three critical services; the third exceeded its target by 40 minutes. Concentration on a single cloud region disclosed."
 }

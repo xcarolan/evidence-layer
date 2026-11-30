@@ -3,6 +3,6 @@
   "title": "Breach notification",
   "issuer": "Verity Claims Bureau",
   "date": "2026-07-03",
-  "kind": "filing",
+  "kind": "security_assessment",
   "body": "Notification of unauthorised access to a claims document store affecting 12,400 policyholders. Containment within 36 hours. Root cause: an access key in a public repository. Remediated 2026-07-05."
 }

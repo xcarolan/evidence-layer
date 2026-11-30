@@ -130,7 +130,7 @@ backend/
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
   app/main.py             FastAPI: 8 pages, 13 API routes
-  tests/                  98 tests
+  tests/                  99 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
@@ -138,6 +138,8 @@ docs/
   ARCHITECTURE.md         stages, agents, invariants, module contracts, config
   API.md                  every route, with examples
   DATA_MODEL.md           anchors, specs, evidence, records, jobs
+scripts/
+  measure_repro.py        re-runs the F10 reproducibility measurement (spends money, not a test)
 ```
 
 Six stages, in this order: **research → propose → validate → compute → review → publish**.
@@ -194,6 +196,11 @@ The suite covers the scorer (anchor arithmetic, evidence refusal, verdict preced
 HTTP layer (auth on mutations, the fail-closed gate as served, the gate result, the coverage ledger). The
 golden-anchor test is the same gate the running app reports on `/controls` — if a change moves CP-0001 or
 CP-0002 outside ±0.3, both the test and the page fail.
+
+One measurement the suite deliberately cannot make: whether the live validator reproduces itself.
+`scripts/measure_repro.py` runs Watson three times on identical input and compares the verdict signature —
+the source of the "3/3 identical" claim in F10. It spends a few cents and hits the network, so it is a script,
+not a test.
 
 ## What this does not implement
 

@@ -113,3 +113,13 @@ def test_review_state_reflects_attestations():
     assert assess(RECORDS["CP-0001"], ANCHORS)["review_state"] == "attested"
     assert assess(RECORDS["CP-0010"], ANCHORS)["review_state"] == "unreviewed"
     assert assess(RECORDS["CP-0002"], ANCHORS)["review_state"] == "partial"
+
+
+def test_every_fixture_kind_is_in_the_canonical_vocabulary():
+    """The two-vocabularies trap: a fixture kind outside the rubric's ``requires``
+    would match zero coverage in live mode. Assert one vocabulary, end to end."""
+    requires = {c for dim in ANCHORS["dimensions"].values() for c in dim.get("requires", [])}
+    non_scoring = {"registry_extract", "unclassified"}
+    for p in (ROOT / "data" / "evidence").glob("*.json"):
+        doc = json.loads(p.read_text())
+        assert doc["kind"] in (requires | non_scoring), (p.stem, doc["kind"])

@@ -3,6 +3,6 @@
   "title": "Penetration test summary",
   "issuer": "Redpoint Security",
   "date": "2026-08-14",
-  "kind": "report",
+  "kind": "security_assessment",
   "body": "External and internal testing. Two medium findings (session fixation, verbose error pages), both closed before report issue. One low accepted risk with a documented compensating control."
 }
