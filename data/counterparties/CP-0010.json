@@ -1,0 +1,101 @@
+{
+  "id": "CP-0010",
+  "legal_name": "Tessellate Cloud Ltd",
+  "jurisdiction": "GB",
+  "registration": "SYN-GB-5502771",
+  "sector": "Cloud infrastructure",
+  "onboarded": "2026-09-15",
+  "tier": "T3_LOW",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "low",
+      "summary": "No audited statements supplied; management accounts indicate positive operating cash flow.",
+      "sources": [],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": 1,
+      "confidence": "low",
+      "summary": "Screened internally; no independent screening report supplied.",
+      "sources": [
+        "EV-1003"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": 0,
+      "confidence": "low",
+      "summary": "A data processing agreement is executed but no attestation or test evidence exists.",
+      "sources": [
+        "EV-1024"
+      ],
+      "no_evidence": false
+    },
+    "ownership_transparency": {
+      "score": 0,
+      "confidence": "low",
+      "summary": "Ownership not determinable from available records.",
+      "sources": [],
+      "no_evidence": true
+    },
+    "operational_resilience": {
+      "score": 0,
+      "confidence": "low",
+      "summary": "Nothing documented.",
+      "sources": [],
+      "no_evidence": true
+    }
+  },
+  "validator_flags": [
+    {
+      "type": "evidence_insufficiency",
+      "confidence": "high",
+      "dimension": "financial_stability",
+      "rationale": "A score of 1 requires a clean going-concern basis, which requires audited statements. None were supplied."
+    },
+    {
+      "type": "evidence_insufficiency",
+      "confidence": "medium",
+      "dimension": "sanctions_adverse_media",
+      "rationale": "No independent screening report; an internal check is not sufficient evidence for the +1 anchor."
+    }
+  ],
+  "disqualifier_candidates": [],
+  "review": {
+    "financial_stability": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "sanctions_adverse_media": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "data_protection": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "ownership_transparency": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "operational_resilience": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-20-10",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000010",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.07,
+    "started_at": "2026-11-20T09:10:00Z"
+  },
+  "corrections": []
+}

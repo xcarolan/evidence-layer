@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% set active = 'corrections' %}
+{% block title %}Corrections — Evidence Layer{% endblock %}
+
+{% block content %}
+<h1>Corrections log</h1>
+<p class="lede">
+  A system built on the claim that every figure is auditable cannot be vague about its own corrections. Each
+  entry is dated, attributes the change, and states what was wrong.
+</p>
+
+{% if entries %}
+<table>
+  <thead><tr><th>Date</th><th>Counterparty</th><th>Field</th><th>Before</th><th>After</th><th>Reason</th></tr></thead>
+  <tbody>
+  {% for e in entries %}
+    <tr>
+      <td class="mono">{{ e.date }}</td>
+      <td><a href="/c/{{ e.counterparty }}">{{ e.legal_name }}</a></td>
+      <td class="mono" style="font-size:12px">{{ e.field }}</td>
+      <td class="num">{{ e.before }}</td>
+      <td class="num">{{ e.after }}</td>
+      <td style="max-width:46ch">{{ e.reason }}<div class="faint mono" style="font-size:11.5px;margin-top:6px">by {{ e.by }}</div></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+  <div class="notice">No corrections recorded.</div>
+{% endif %}
+
+<div class="notice info" style="margin-top:22px">
+  <strong>The version, not the row.</strong> A correction appends a new version of the record rather than
+  overwriting the previous one, and writes an audit row in the same transaction. A correction that destroyed its
+  own evidence would not be a correction.
+</div>
+{% endblock %}

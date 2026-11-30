@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.id }} — {{ doc.title }}{% endblock %}
+
+{% block content %}
+<a href="javascript:history.back()" class="faint mono" style="font-size:12px">← back</a>
+<h1 style="margin-top:8px">{{ doc.title }}</h1>
+<p class="lede">
+  <span class="mono">{{ doc.id }}</span> · {{ doc.kind }} · issued by {{ doc.issuer }} · {{ doc.date }}
+</p>
+
+<div class="panel">
+  <p style="margin:0">{{ doc.body }}</p>
+</div>
+
+<div class="notice info" style="margin-top:18px">
+  <strong>This is a synthetic document.</strong> It exists so that every citation on a counterparty record
+  resolves to something a reviewer can read, and so the demo makes no claim about any real entity. The
+  reference deployment serves the extracted text and the original file together, with a hash of the source.
+</div>
+{% endblock %}

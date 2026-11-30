@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% set active = 'records' %}
+{% block title %}{{ a.legal_name }} — Evidence Layer{% endblock %}
+
+{% block content %}
+<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap">
+  <div>
+    <a href="/" class="faint mono" style="font-size:12px">← all counterparties</a>
+    <h1 style="margin-top:8px">{{ a.legal_name }}</h1>
+    <p class="lede" style="margin:0">
+      <span class="mono">{{ a.counterparty }}</span> · {{ a.jurisdiction }} · {{ a.sector }}
+      {% if a.tier %}· <span class="mono">{{ a.tier }}</span>{% endif %}
+    </p>
+  </div>
+  <div style="text-align:right">
+    <span class="chip {{ a.verdict }}">{{ a.verdict.replace('_',' ') }}</span>
+    <div class="score" style="margin-top:8px">{{ '%.2f'|format(a.overall_score) if a.overall_score is not none else '—' }}<span class="faint" style="font-size:14px"> /10</span></div>
+    <div class="faint mono" style="font-size:11.5px">{{ a.verdict_reason }}</div>
+  </div>
+</div>
+
+<div class="panel" style="margin-top:24px">
+  <div class="kv"><span class="k">Verdict rule</span><span class="v"><span class="rule-text">{{ a.applied_rule }}</span></span></div>
+  <div class="kv"><span class="k">Weight assessed</span><span class="v">{{ a.assessed_weight }} / {{ a.total_weight }} ({{ '%.0f'|format(a.coverage * 100) }}%)</span></div>
+  <div class="kv"><span class="k">Review state</span><span class="v"><span class="chip {{ a.review_state }}">{{ a.review_state }}</span></span></div>
+  <div class="kv"><span class="k">Dimensions human-reviewed</span><span class="v">{{ a.reviewed_dimensions|length }} / {{ a.dimensions|length }}</span></div>
+</div>
+
+{% if a.disqualifiers %}
+<h2>Disqualifier findings</h2>
+{% for d in a.disqualifiers %}
+  <div class="notice {{ 'bad' if d.verified_by else 'warn' }}">
+    <div style="display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <strong>{{ d.class.replace('_',' ')|title }}</strong>
+      {% if d.verified_by %}
+        <span class="chip attested">verified</span>
+      {% else %}
+        <span class="chip PENDING_VERIFICATION">unverified — cannot take effect</span>
+      {% endif %}
+    </div>
+    <p style="margin:8px 0 6px">{{ d.basis }}</p>
+    {% if d.verified_by %}
+      <div class="mono faint" style="font-size:12px">
+        verified by {{ d.verified_by }} at {{ d.verified_at }} — the adverse verdict is enforceable.
+      </div>
+    {% else %}
+      <div class="mono faint" style="font-size:12px">
+        No named verifier. The record renders PENDING_VERIFICATION and never REJECTED — the gate is
+        fail-closed at the write path, not at the display layer.
+      </div>
+    {% endif %}
+    <div class="sources">
+      {% for s in d.sources %}<a href="/evidence/{{ s }}">{{ s }}</a>{% endfor %}
+    </div>
+  </div>
+{% endfor %}
+{% endif %}
+
+<h2>Dimensions</h2>
+{% for d in a.dimensions %}
+  <div class="dimcard">
+    <div class="dimhead">
+      <div>
+        <h3>{{ d.label }}</h3>
+        <div class="faint mono" style="font-size:11.5px">weight {{ d.weight }} · confidence {{ d.confidence }}</div>
+      </div>
+      <div class="dimscore {{ 'missing' if d.score is none }}">
+        {% if d.score is none %}refused{% else %}{{ '%+d'|format(d.score) }}{% endif %}
+      </div>
+    </div>
+
+    {% if d.anchor_text %}
+      <div class="anchor">Anchor applied: {{ d.anchor_text }}</div>
+    {% endif %}
+
+    <p class="summary">{{ d.summary }}</p>
+
+    <div class="rule-text">{{ d.applied_rule }}</div>
+
+    {% if d.sources %}
+      <div class="sources">
+        {% for s in d.sources %}<a href="/evidence/{{ s }}">{{ s }}</a>{% endfor %}
+      </div>
+    {% else %}
+      <div class="notice warn" style="margin:10px 0 0">
+        No source cited. The evidence-sufficiency rule refuses a number here rather than treating silence as a
+        zero — a zero is a finding, and this is an absence.
+      </div>
+    {% endif %}
+  </div>
+{% endfor %}
+
+<h2>Validator flags — triage, not a gate</h2>
+{% if a.flags %}
+  <div class="notice info">
+    These are signals that route the record to a human. They are <strong>not</strong> reproducible run to run
+    (<a href="/failure-register">F10</a>), which is why no publication decision keys on them.
+  </div>
+  {% for f in a.flags %}
+    <div class="flag {{ f.confidence }}">
+      <div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap">
+        <span class="chip flag-{{ f.confidence }}">{{ f.confidence }}</span>
+        <span class="mono" style="font-size:12.5px">{{ f.type }}</span>
+        <span class="faint mono" style="font-size:11.5px">{{ f.dimension }}</span>
+      </div>
+      <p style="margin:8px 0 0">{{ f.rationale }}</p>
+    </div>
+  {% endfor %}
+{% else %}
+  <div class="notice ok">No flags raised on this record. That means no known pattern matched — not that every
+    field was verified.</div>
+{% endif %}
+
+<h2>Review ledger</h2>
+<table>
+  <thead><tr><th>Dimension</th><th>State</th><th>Reviewer</th><th>At</th></tr></thead>
+  <tbody>
+  {% for d in a.dimensions %}
+    {% set r = rec.review.get(d.dimension, {}) %}
+    <tr>
+      <td>{{ d.label }}</td>
+      <td><span class="chip {{ 'attested' if r.get('state') == 'human_reviewed' else ('partial' if r.get('state') else 'unreviewed') }}">
+        {{ (r.get('state') or 'not recorded').replace('_',' ') }}</span></td>
+      <td class="mono">{{ r.get('by') or '—' }}</td>
+      <td class="mono faint">{{ r.get('at') or '—' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Run provenance</h2>
+<div class="panel">
+  <div class="kv"><span class="k">Run</span><span class="v">{{ rec.trace.run_id }}</span></div>
+  <div class="kv"><span class="k">Trace</span><span class="v">{{ rec.trace.trace_id }}</span></div>
+  <div class="kv"><span class="k">Model</span><span class="v">{{ rec.trace.model }}</span></div>
+  <div class="kv"><span class="k">Prompt version</span><span class="v">{{ rec.trace.prompt_version }}</span></div>
+  <div class="kv"><span class="k">Cost</span><span class="v">${{ '%.4f'|format(rec.trace.cost_usd) }}</span></div>
+  <div class="kv"><span class="k">Started</span><span class="v">{{ rec.trace.started_at }}</span></div>
+</div>
+<p class="faint" style="font-size:12.5px;margin-top:10px">
+  In this demo the run is a recorded fixture. The reference deployment pins the prompt version and records the
+  trace per stage, so any published figure can be traced back to the run that produced it.
+</p>
+
+{% if rec.corrections %}
+<h2>Corrections on this record</h2>
+{% for c in rec.corrections %}
+  <div class="notice">
+    <div class="mono faint" style="font-size:11.5px">{{ c.date }} · {{ c.field }}</div>
+    <p style="margin:6px 0">{{ c.reason }}</p>
+    <div class="mono" style="font-size:12px">{{ c.before }} → {{ c.after }} · by {{ c.by }}</div>
+  </div>
+{% endfor %}
+{% endif %}
+{% endblock %}

@@ -1,0 +1,121 @@
+{
+  "id": "CP-0003",
+  "legal_name": "Ardent Capital Partners LLP",
+  "jurisdiction": "GB",
+  "registration": "SYN-GB-2298471",
+  "sector": "Investment management",
+  "onboarded": "2026-02-20",
+  "tier": "T1_MATERIAL",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "high",
+      "summary": "Going concern confirmed. Revenue concentration on two mandates representing 61% of fee income, disclosed and bounded.",
+      "sources": [
+        "EV-1008"
+      ],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": 1,
+      "confidence": "high",
+      "summary": "Screened with no unresolved matches.",
+      "sources": [
+        "EV-1003"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Attestation covers processing but a retention gap is open with no evidence of completion.",
+      "sources": [
+        "EV-1014"
+      ],
+      "no_evidence": false
+    },
+    "ownership_transparency": {
+      "score": -2,
+      "confidence": "high",
+      "summary": "Ownership disclosed as a four-tier structure ending in a jurisdiction without public disclosure, with no natural persons named at any register in the chain. Associates reviewed this arrangement and confirmed the structure was established to prevent identification of the ultimate owner.",
+      "sources": [
+        "EV-1011",
+        "EV-1012",
+        "EV-1013"
+      ],
+      "no_evidence": false
+    },
+    "operational_resilience": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Continuity plan tested, recovery objectives met for two of three critical services.",
+      "sources": [
+        "EV-1008"
+      ],
+      "no_evidence": false
+    }
+  },
+  "validator_flags": [
+    {
+      "type": "position_evidence_conflict",
+      "confidence": "high",
+      "dimension": "ownership_transparency",
+      "rationale": "The summary documents a structure established to prevent identification of the beneficial owner, which matches the -2 anchor: 'Ownership structure deliberately obscured across multiple jurisdictions'. The stored value of -2 is correct and the summary is consistent with it."
+    },
+    {
+      "type": "evidence_insufficiency",
+      "confidence": "medium",
+      "dimension": "operational_resilience",
+      "rationale": "Recovery objective for the third critical service was missed by 40 minutes; the summary records this but the score is 1, whose anchor requires the objectives to be met."
+    }
+  ],
+  "disqualifier_candidates": [
+    {
+      "class": "shell_ownership",
+      "basis": "Four-tier holding structure across MT, CY and BVI with no natural person disclosed at any register.",
+      "sources": [
+        "EV-1011",
+        "EV-1012",
+        "EV-1013"
+      ],
+      "verified_by": null,
+      "verified_at": null
+    }
+  ],
+  "review": {
+    "financial_stability": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-23T09:15:00Z"
+    },
+    "sanctions_adverse_media": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-23T09:16:00Z"
+    },
+    "data_protection": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "ownership_transparency": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "operational_resilience": {
+      "state": "system_no_flags_raised",
+      "by": null,
+      "at": null
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-13-03",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000003",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.042,
+    "started_at": "2026-11-13T09:03:00Z"
+  },
+  "corrections": []
+}

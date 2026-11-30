@@ -1,0 +1,131 @@
+# Evidence Layer
+
+A reference implementation of an auditable LLM pipeline: deterministic scoring, a fail-closed human gate on
+adverse findings, a measured review ledger, and a failure register with ten real incidents behind ten controls.
+
+It runs on synthetic third-party risk assessments. No model is called, no key is required, and every published
+figure is reproducible from the fixtures in this repository.
+
+```bash
+cd backend
+python -m venv ../.venv && ../.venv/bin/pip install -r requirements.txt
+EVIDENCE_ADMIN_KEY=dev-key ../.venv/bin/python -m uvicorn app.main:app --port 8080
+```
+
+Then open <http://127.0.0.1:8080>.
+
+---
+
+## Why this exists
+
+A foundational model cannot be validated. Its weights, training data and methodology are unavailable, and the
+provider will not explain any particular output. The guidance response is not to give up but to **relocate the
+model boundary**: everything built *around* the model is yours, and is validatable in the ordinary way.
+
+That layer is the prompts, the corpus, the guardrails, the human decision rights, the evaluation set and the
+logging. Most LLM deployments have it implicitly. This one has it explicitly, with a control per element and a
+record of the real failure that produced each control.
+
+**The model never gets the last word on a published number.** It supplies evidence, confidence and a proposed
+anchor. Code computes the figure.
+
+---
+
+## What the demo shows
+
+Ten counterparties, each assessed across five weighted dimensions. Start at `/` and follow the records that
+carry the argument:
+
+| Go to | What it demonstrates |
+|---|---|
+| [`/c/CP-0003`](http://127.0.0.1:8080/c/CP-0003) | The validator catching a summary that contradicts its own score |
+| [`/c/CP-0004`](http://127.0.0.1:8080/c/CP-0004) | A confirmed sanctions match that **cannot** produce a rejection — no named verifier |
+| [`/c/CP-0005`](http://127.0.0.1:8080/c/CP-0005) | The same class of finding, verified by a person — now enforceable |
+| [`/c/CP-0010`](http://127.0.0.1:8080/c/CP-0010) | Below the coverage floor, so no number is published at all |
+| [`/c/CP-0002`](http://127.0.0.1:8080/c/CP-0002) | One dimension refused for lack of a source, the record scored on the rest |
+| [`/controls`](http://127.0.0.1:8080/controls) | The regression gate, live coverage figures, and the control set with its known limits |
+| [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, ten controls, two still open |
+| [`/corrections`](http://127.0.0.1:8080/corrections) | A correction that names what was wrong and who changed it |
+
+CP-0004 and CP-0005 are the pair worth reading together. Identical category of finding, opposite outcome, and
+the only difference is a human name and a timestamp.
+
+---
+
+## The controls
+
+| # | Control | Enforced by |
+|---|---|---|
+| C1 | Deterministic scoring | Code computes the number from anchor values; every figure carries an `applied_rule` |
+| C2 | Fail-closed human gate | A disqualifier needs a named verifier; without one the verdict is `PENDING_VERIFICATION`, never `REJECTED` |
+| C3 | Regression anchors | Two locked records, ±0.3 tolerance, gate checked per change |
+| C4 | Structural validator | Named-pattern scan emitting typed flags — **not reproducible run to run** |
+| C5 | Review ledger | Field-level attestation with reviewer and timestamp, reported honestly (60% here) |
+| C6 | Evidence sufficiency | A dimension with no source is refused a number, not scored zero |
+| C7 | Source tiers | Disqualifier-class findings require an official record |
+| C8 | Corrections log | Dated, attributed, versioned rather than overwritten |
+| C9 | Per-route authorisation | Mutating routes need `X-Admin-Key`; an unconfigured server returns 503, not "allow" |
+| C10 | Kill switch | Publication suspended without touching stored data, with the decision recorded |
+| C11 | Run traceability | Every record carries run id, trace id, model, prompt version and cost |
+
+---
+
+## Two design decisions worth arguing about
+
+**There is no flag-based publishing gate, deliberately.** The obvious gate — *do not publish while an open
+high-confidence flag exists* — was rejected after measurement. The validator does not reproduce itself: two
+consecutive audits of the same record with identical input produced different flag sets (same count, different
+membership, different severities). A gate keyed on that would make records flap in and out of publication, and
+"re-audit until it clears" is sampling until the answer is convenient. Flags are a **triage signal**; the
+attestation is the published evidence. See F10.
+
+**INDETERMINATE publishes no number.** Below 60% weighted coverage the record carries a verdict and a reason but
+no score. A partial figure that depends on which two dimensions happened to have evidence is not a weaker
+number, it is a different claim.
+
+---
+
+## Honesty about the fixtures
+
+Every counterparty, document, registration number and person in `data/` is synthetic and generated for this
+demo. Nothing here describes a real entity. That is a deliberate constraint: a system that publishes
+assessments of named parties should not be demonstrated on named parties.
+
+The evidence documents are served by the application itself, so every citation on every record resolves to
+something a reviewer can read.
+
+---
+
+## Layout
+
+```
+data/                     anchors, disqualifier classes, failure register
+  counterparties/         10 synthetic records
+  evidence/               26 synthetic source documents
+backend/
+  app/scoring.py          deterministic scorer — the piece that must be right
+  app/main.py             FastAPI: 7 pages, 8 API routes
+  tests/                  25 tests
+frontend/
+  templates/              Jinja2
+  static/style.css        one stylesheet, no build step
+```
+
+## Tests
+
+```bash
+cd backend && ../.venv/bin/python -m pytest tests/ -q
+```
+
+The suite covers the scorer (anchor arithmetic, evidence refusal, verdict precedence, coverage floor) and the
+HTTP layer (auth on mutations, the fail-closed gate as served, the gate result, the coverage ledger). The
+golden-anchor test is the same gate the running app reports on `/controls` — if a change moves CP-0001 or
+CP-0002 outside ±0.3, both the test and the page fail.
+
+## What this does not implement
+
+- The research stage. Records are fixtures, not extracted from documents; the pipeline that produced them is
+  the reference deployment, not this repository.
+- Persistence. State is in memory and the fixtures are read-only, so a restart resets the kill switch.
+- A deterministic validator. C4's non-reproducibility is disclosed rather than solved; making it deterministic
+  (temperature 0, fixed seed, stable ordering) and re-measuring is open work.

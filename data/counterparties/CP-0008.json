@@ -1,0 +1,102 @@
+{
+  "id": "CP-0008",
+  "legal_name": "Lumen Payment Systems Ltd",
+  "jurisdiction": "IE",
+  "registration": "SYN-IE-7743001",
+  "sector": "Payment processing",
+  "onboarded": "2026-05-19",
+  "tier": "T2_STANDARD",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Revenue declined 6% year on year with no going-concern emphasis and nine months of cash runway.",
+      "sources": [
+        "EV-1023"
+      ],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": 1,
+      "confidence": "high",
+      "summary": "Screened with no unresolved matches.",
+      "sources": [
+        "EV-1003"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": 2,
+      "confidence": "high",
+      "summary": "ISO 27001 current with a passed surveillance audit and a closed penetration retest.",
+      "sources": [
+        "EV-1005",
+        "EV-1016"
+      ],
+      "no_evidence": false
+    },
+    "ownership_transparency": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Beneficial owners disclosed; one corporate holder does not publish its own ownership.",
+      "sources": [
+        "EV-1026"
+      ],
+      "no_evidence": false
+    },
+    "operational_resilience": {
+      "score": -1,
+      "confidence": "medium",
+      "summary": "Single-region deployment disclosed. A secondary-region path exists and is documented but the last test has no record of meeting its recovery objective.",
+      "sources": [
+        "EV-1021"
+      ],
+      "no_evidence": false
+    }
+  },
+  "validator_flags": [
+    {
+      "type": "hedge_contradiction",
+      "confidence": "medium",
+      "dimension": "operational_resilience",
+      "rationale": "The summary states the recovery objective was not evidenced, while the score of -1 implies an untested plan. The distinction is thin but the score is defensible."
+    }
+  ],
+  "disqualifier_candidates": [],
+  "review": {
+    "financial_stability": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-25T08:40:00Z"
+    },
+    "sanctions_adverse_media": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-25T08:40:00Z"
+    },
+    "data_protection": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-25T08:40:00Z"
+    },
+    "ownership_transparency": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "operational_resilience": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-18-08",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000008",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.062,
+    "started_at": "2026-11-18T09:08:00Z"
+  },
+  "corrections": []
+}

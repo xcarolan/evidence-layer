@@ -1,0 +1,8 @@
+{
+  "id": "EV-1021",
+  "title": "Continuity and resilience statement",
+  "issuer": "Lumen Payment Systems",
+  "date": "2026-06-20",
+  "kind": "report",
+  "body": "Single-region deployment disclosed, with a documented and tested path to a secondary region. Recovery time objective 8h, last tested 2026-06-02 at 6h40m."
+}

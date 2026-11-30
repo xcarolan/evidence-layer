@@ -1,0 +1,102 @@
+{
+  "id": "CP-0006",
+  "legal_name": "Verity Claims Bureau Ltd",
+  "jurisdiction": "GB",
+  "registration": "SYN-GB-6612470",
+  "sector": "Claims administration",
+  "onboarded": "2026-04-11",
+  "tier": "T1_MATERIAL",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Going concern confirmed; cash reserves cover nine months of operating expenditure.",
+      "sources": [
+        "EV-1023"
+      ],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Screened with no unresolved matches.",
+      "sources": [
+        "EV-1003"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": -2,
+      "confidence": "high",
+      "summary": "A breach affected 12,400 policyholders after an access key was committed to a public repository. Containment took 36 hours and the root cause was remediated, but penetration testing from 2025 records two high findings still open with no remediation evidence.",
+      "sources": [
+        "EV-1015",
+        "EV-1025"
+      ],
+      "no_evidence": false
+    },
+    "ownership_transparency": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Beneficial owners disclosed and consistent with the register.",
+      "sources": [
+        "EV-1020"
+      ],
+      "no_evidence": false
+    },
+    "operational_resilience": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Continuity plan referenced; testing evidence not supplied.",
+      "sources": [
+        "EV-1023"
+      ],
+      "no_evidence": false
+    }
+  },
+  "validator_flags": [
+    {
+      "type": "sql_date_implausible",
+      "confidence": "low",
+      "dimension": "data_protection",
+      "rationale": "A remediation date precedes the incident date in the extracted text; likely an extraction artefact rather than a data error."
+    }
+  ],
+  "disqualifier_candidates": [],
+  "review": {
+    "financial_stability": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-24T10:05:00Z"
+    },
+    "sanctions_adverse_media": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-24T10:05:00Z"
+    },
+    "ownership_transparency": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-24T10:05:00Z"
+    },
+    "data_protection": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-24T10:12:00Z"
+    },
+    "operational_resilience": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-16-06",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000006",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.054,
+    "started_at": "2026-11-16T09:06:00Z"
+  },
+  "corrections": []
+}

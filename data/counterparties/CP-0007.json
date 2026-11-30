@@ -1,0 +1,104 @@
+{
+  "id": "CP-0007",
+  "legal_name": "Calder Industrial Group PLC",
+  "jurisdiction": "GB",
+  "registration": "SYN-GB-1120458",
+  "sector": "Industrial manufacturing",
+  "onboarded": "2025-08-30",
+  "tier": "T1_MATERIAL",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "high",
+      "summary": "Qualified FY2025 opinion on a scope limitation for an acquired subsidiary. A one-quarter covenant waiver was granted and the covenant steps down to 2.5x from Q3 2026.",
+      "sources": [
+        "EV-1017",
+        "EV-1018"
+      ],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": 1,
+      "confidence": "high",
+      "summary": "Screened with no unresolved matches.",
+      "sources": [
+        "EV-1003"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Attestation current; one medium penetration finding closed.",
+      "sources": [
+        "EV-1016"
+      ],
+      "no_evidence": false
+    },
+    "ownership_transparency": {
+      "score": 1,
+      "confidence": "high",
+      "summary": "Beneficial owners disclosed and verified against the register in July 2026.",
+      "sources": [
+        "EV-1026"
+      ],
+      "no_evidence": false
+    },
+    "operational_resilience": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Continuity plan tested; concentration disclosed and bounded.",
+      "sources": [
+        "EV-1008"
+      ],
+      "no_evidence": false
+    }
+  },
+  "validator_flags": [],
+  "disqualifier_candidates": [],
+  "review": {
+    "financial_stability": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-12T15:30:00Z"
+    },
+    "sanctions_adverse_media": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-12T15:30:00Z"
+    },
+    "data_protection": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-12T15:30:00Z"
+    },
+    "ownership_transparency": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-12T15:30:00Z"
+    },
+    "operational_resilience": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-12T15:30:00Z"
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-17-07",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000007",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.058,
+    "started_at": "2026-11-17T09:07:00Z"
+  },
+  "corrections": [
+    {
+      "date": "2026-11-19",
+      "field": "financial_stability.score",
+      "before": -1,
+      "after": 1,
+      "reason": "The stored score was -1 on the basis of a covenant breach recorded in an earlier extract. The waiver letter (EV-1018) post-dates that extract and the leverett step-down is documented. Corrected after review.",
+      "by": "s.carolan"
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "id": "CP-0004",
+  "legal_name": "Meridian Field Holdings SA",
+  "jurisdiction": "LU",
+  "registration": "SYN-LU-8820114",
+  "sector": "Commodity trading",
+  "onboarded": "2026-06-01",
+  "tier": "T1_MATERIAL",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Financial statements supplied for FY2025 with an unqualified opinion; leverage not disclosed.",
+      "sources": [
+        "EV-1017"
+      ],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": -2,
+      "confidence": "high",
+      "summary": "An entity name match against the EU consolidated list was confirmed by date of incorporation and registered address.",
+      "sources": [
+        "EV-1010"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": 0,
+      "confidence": "low",
+      "summary": "No attestation supplied.",
+      "sources": [],
+      "no_evidence": true
+    },
+    "ownership_transparency": {
+      "score": -2,
+      "confidence": "high",
+      "summary": "Ultimate beneficial owner not disclosed at any register in the group structure.",
+      "sources": [
+        "EV-1013"
+      ],
+      "no_evidence": false
+    },
+    "operational_resilience": {
+      "score": 0,
+      "confidence": "low",
+      "summary": "Nothing documented.",
+      "sources": [],
+      "no_evidence": true
+    }
+  },
+  "validator_flags": [
+    {
+      "type": "screening_match_unresolved",
+      "confidence": "high",
+      "dimension": "sanctions_adverse_media",
+      "rationale": "A confirmed list match is recorded but no resolution, disposition or escalation note is attached."
+    }
+  ],
+  "disqualifier_candidates": [
+    {
+      "class": "sanctioned_entity",
+      "basis": "EU consolidated list match confirmed by incorporation date and registered address.",
+      "sources": [
+        "EV-1010"
+      ],
+      "verified_by": null,
+      "verified_at": null
+    }
+  ],
+  "review": {
+    "financial_stability": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "sanctions_adverse_media": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "data_protection": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "ownership_transparency": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "operational_resilience": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-14-04",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000004",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.046,
+    "started_at": "2026-11-14T09:04:00Z"
+  },
+  "corrections": []
+}

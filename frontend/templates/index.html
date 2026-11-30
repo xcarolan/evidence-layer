@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% set active = 'records' %}
+{% block title %}Counterparties — Evidence Layer{% endblock %}
+
+{% block content %}
+<h1>Counterparty assessments</h1>
+<p class="lede">
+  Ten synthetic counterparties, assessed against a published anchor set. Every score carries the rule that
+  produced it, every claim cites a source document served by this application, and no adverse verdict can take
+  effect without a named human verifier.
+</p>
+
+<div class="grid cols-4" style="margin-bottom:26px">
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Counterparties</div>
+    <div class="score">{{ rows|length }}</div>
+  </div>
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Adverse verdicts</div>
+    <div class="score">{{ rows|selectattr('verdict','equalto','REJECTED')|list|length }}</div>
+    <div class="faint" style="font-size:12px">each carries a named verifier</div>
+  </div>
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Awaiting verification</div>
+    <div class="score">{{ rows|selectattr('verdict','equalto','PENDING_VERIFICATION')|list|length }}</div>
+    <div class="faint" style="font-size:12px">flagged, not rejected</div>
+  </div>
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">With open flags</div>
+    <div class="score">{{ rows|selectattr('flags')|list|length }}</div>
+    <div class="faint" style="font-size:12px">triage signal, not a gate</div>
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Counterparty</th>
+      <th>Jurisdiction</th>
+      <th>Verdict</th>
+      <th class="num">Score</th>
+      <th class="num">Coverage</th>
+      <th>Review</th>
+      <th class="num">Flags</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>
+        <a href="/c/{{ r.counterparty }}">{{ r.legal_name }}</a>
+        <div class="faint mono" style="font-size:11.5px">{{ r.counterparty }} · {{ r.sector }}</div>
+      </td>
+      <td class="mono">{{ r.jurisdiction }}</td>
+      <td><span class="chip {{ r.verdict }}">{{ r.verdict.replace('_',' ') }}</span></td>
+      <td class="num">{{ '%.2f'|format(r.overall_score) if r.overall_score is not none else '—' }}</td>
+      <td class="num">{{ '%.0f'|format(r.coverage * 100) }}%</td>
+      <td><span class="chip {{ r.review_state }}">{{ r.review_state }}</span></td>
+      <td class="num">{{ r.flags|length }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<div class="notice info">
+  <strong>Why nothing is scored that cannot be sourced.</strong>
+  A dimension with no cited evidence is refused a number rather than scored at zero. Two records here show the
+  two outcomes: <a href="/c/CP-0010">CP-0010</a> falls below the coverage floor and is INDETERMINATE, while
+  <a href="/c/CP-0002">CP-0002</a> has one dimension refused and is scored on the rest, with the refusal visible.
+</div>
+{% endblock %}

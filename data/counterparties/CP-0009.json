@@ -1,0 +1,100 @@
+{
+  "id": "CP-0009",
+  "legal_name": "Fallow Street Analytics Ltd",
+  "jurisdiction": "GB",
+  "registration": "SYN-GB-9908123",
+  "sector": "Data analytics",
+  "onboarded": "2026-07-02",
+  "tier": "T2_STANDARD",
+  "dimensions": {
+    "financial_stability": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Cash reserves adequate; no going-concern emphasis.",
+      "sources": [
+        "EV-1023"
+      ],
+      "no_evidence": false
+    },
+    "sanctions_adverse_media": {
+      "score": -1,
+      "confidence": "medium",
+      "summary": "One open regulatory enquiry concerning consumer disclosure with no finding issued, plus a 2024 trade-press allegation of late supplier settlement that the company declined to comment on.",
+      "sources": [
+        "EV-1009",
+        "EV-1022"
+      ],
+      "no_evidence": false
+    },
+    "data_protection": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Attestation current with a closed medium finding.",
+      "sources": [
+        "EV-1016"
+      ],
+      "no_evidence": false
+    },
+    "ownership_transparency": {
+      "score": 1,
+      "confidence": "medium",
+      "summary": "Single controlling party verified against the register.",
+      "sources": [
+        "EV-1020"
+      ],
+      "no_evidence": false
+    },
+    "operational_resilience": {
+      "score": 0,
+      "confidence": "low",
+      "summary": "Nothing documented.",
+      "sources": [],
+      "no_evidence": true
+    }
+  },
+  "validator_flags": [
+    {
+      "type": "unverifiable_social_source",
+      "confidence": "medium",
+      "dimension": "sanctions_adverse_media",
+      "rationale": "One supporting item is a trade-press article reproducing an allegation without a primary record. It is cited but should be treated as a low-authority source."
+    }
+  ],
+  "disqualifier_candidates": [],
+  "review": {
+    "financial_stability": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-26T13:10:00Z"
+    },
+    "sanctions_adverse_media": {
+      "state": "human_reviewed",
+      "by": "s.carolan",
+      "at": "2026-11-26T13:18:00Z"
+    },
+    "data_protection": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "ownership_transparency": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    },
+    "operational_resilience": {
+      "state": "pending_review",
+      "by": null,
+      "at": null
+    }
+  },
+  "trace": {
+    "run_id": "RUN-2026-11-19-09",
+    "trace_id": "4ea68bb08e65764af5cceb0a00000009",
+    "model": "claude-sonnet-4.6",
+    "prompt_version": "policy_v7",
+    "cost_usd": 0.066,
+    "started_at": "2026-11-19T09:09:00Z"
+  },
+  "corrections": []
+}

@@ -1,0 +1,92 @@
+[
+  {
+    "id": "F1",
+    "date": "2026-08-07",
+    "title": "Wrong entity conflated, and published",
+    "summary": "A counterparty was published with the audited accounts of a same-named entity in another jurisdiction — different registration, different auditor, different balance sheet. The record carried a clean opinion that belonged to someone else.",
+    "root_cause": "The research stage received no jurisdiction or registration identifier, so a common trading name resolved to the wrong registry record.",
+    "control": "Identity is bound to jurisdiction and registration number, not to name. The research stage must confirm the registration match before a record can publish.",
+    "property": "A record cannot cite evidence issued to a different legal entity."
+  },
+  {
+    "id": "F2",
+    "date": "2026-08-08",
+    "title": "Disqualifying finding attributed to the wrong party",
+    "summary": "A sanctions match belonging to a different company sharing a trading name was promoted into the disqualifier ledger. The record was one automated step away from a published rejection.",
+    "root_cause": "Name-only matching against the consolidated list, with no cross-check against the counterparty's own registered address and incorporation date.",
+    "control": "C2 — a disqualifier finding cannot take effect without a named human verifier and a timestamp, enforced at the write path.",
+    "property": "The most damaging category of finding cannot be published on an automated result alone."
+  },
+  {
+    "id": "F3",
+    "date": "2026-08-08",
+    "title": "Quotation attributed to the wrong officer",
+    "summary": "A regulatory enquiry concerning one company was attached to a counterparty whose director shared a similar name.",
+    "root_cause": "No identity assertion between retrieved text and the subject record.",
+    "control": "Quotation and finding attribution requires an affirmative identity match against the registered officer list.",
+    "property": "Attribution is a checked fact, not an inference from a search result."
+  },
+  {
+    "id": "F4",
+    "date": "2026-08-09",
+    "title": "Disqualifier sourced only to a counterparty's own marketing",
+    "summary": "An adverse determination was sourced to the counterparty's own published statement, which characterised a regulatory matter in its favour. Under the source-tier rule that category requires an official record.",
+    "root_cause": "The source-tier rule existed in documentation but was not enforced at the write path.",
+    "control": "C7 — source tiers enforced at the disqualifier write path, not applied case by case.",
+    "property": "A rule that is documented but unenforced is not a control."
+  },
+  {
+    "id": "F5",
+    "date": "2026-08-12",
+    "title": "Model repetition failure published an invalid score",
+    "summary": "On five assessments the scoring model entered a repetition loop, emitting a candidate number dozens of times before switching arbitrarily. Three of the five were published.",
+    "root_cause": "The incomplete-extraction detector did not fire for this failure signature.",
+    "control": "Write-path validation on extraction completeness; a malformed extraction is rejected rather than persisted.",
+    "property": "This control is signature-based and will not catch a novel failure shape. It is listed here as a known gap, not a solved problem."
+  },
+  {
+    "id": "F6",
+    "date": "2026-08-15",
+    "title": "Score direction inverted",
+    "summary": "A dimension whose correct direction ran opposite to its apparent framing was scored backwards — an estimated 166 rows affected.",
+    "root_cause": "Scoring direction inferred from the tier label rather than from the written anchor definition.",
+    "control": "Signed anchors: every dimension carries explicit anchor text per value, and the score must name the anchor it applied.",
+    "property": "CP-0003 in this demo carries a live instance of the control working — the validator flags a summary that contradicts its own anchor."
+  },
+  {
+    "id": "F7",
+    "date": "2026-08-16",
+    "title": "Record filed under the wrong counterparty",
+    "summary": "An assessment was published under an unrelated counterparty identifier for four days.",
+    "root_cause": "No reconciliation between record identity and identifier at publish time.",
+    "control": "A citation-and-identifier gate introduced after the incident; the publish path validates identity independently of the research stage.",
+    "property": "Publishing re-checks identity rather than trusting upstream."
+  },
+  {
+    "id": "F8",
+    "date": "2026-09-17",
+    "title": "Publication suspended on legal advice",
+    "summary": "Score and verdict publication was suspended deliberately for six weeks while a legal position was settled. The pipeline kept running; only served output was withdrawn.",
+    "root_cause": "Not a defect. A risk decision that the system needed to support.",
+    "control": "C10 — a kill switch that withholds served output without touching stored data or the pipeline.",
+    "property": "The takedown also withheld the narrative, stopped the client requesting scores, and stripped them from the sitemap. The switch recorded nothing about who decided; that gap is now closed by keeping the decision log with the switch."
+  },
+  {
+    "id": "F9",
+    "date": "2026-11-30",
+    "title": "An access control that trusted the network, and the network was the tunnel",
+    "summary": "Two mutating endpoints were left unauthenticated because the service was assumed to be cluster-internal. The service answers on a public hostname, through a tunnel process running inside the same pod network — so a source-address exemption covered exactly the traffic it existed to reject.",
+    "root_cause": "A control modelled on the network diagram rather than on the network. The first fix, trusting the pod address range, passed its tests and was still wrong in production.",
+    "control": "Authorisation requires a pod source address and the absence of the tunnel's injected header. Five tests pin the cases, including a pod address arriving through the tunnel and a forged header.",
+    "property": "Verified live: 403 with no key, 422 with a valid one."
+  },
+  {
+    "id": "F10",
+    "date": "2026-11-30",
+    "title": "The validator is not reproducible",
+    "summary": "Two consecutive audits of the same record with identical input produced different flag sets: the same count of flags, different membership, different severities.",
+    "root_cause": "The validator is a model pass over prose. Temperature and sampling make its output a distribution rather than a function.",
+    "control": "None yet. Flags are treated as a triage signal that routes to human review, and the attestation — not the flag state — is the published evidence. A gate keyed on flag state would make records flap.",
+    "property": "This entry is the reason there is no flag-based publishing gate in this system. It is recorded as an open gap."
+  }
+]

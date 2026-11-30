@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Evidence Layer{% endblock %}</title>
+  <meta name="description" content="A reference implementation of an auditable LLM pipeline: deterministic scoring, a fail-closed human gate, and a measured review ledger.">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="/">Evidence <span>Layer</span></a>
+    <nav class="links">
+      <a href="/" class="{{ 'on' if active == 'records' }}">Counterparties</a>
+      <a href="/controls" class="{{ 'on' if active == 'controls' }}">Controls</a>
+      <a href="/failure-register" class="{{ 'on' if active == 'failures' }}">Failure register</a>
+      <a href="/corrections" class="{{ 'on' if active == 'corrections' }}">Corrections</a>
+    </nav>
+    {% if state and state.publication_suspended %}
+      <span class="suspended" title="{{ state.suspended_reason }}">Publication suspended</span>
+    {% endif %}
+  </div>
+</header>
+
+<main>
+  {% block content %}{% endblock %}
+
+  <footer class="foot">
+    <span>Deterministic replay — no model is called, no key is required. Every figure is reproducible from the fixtures.</span>
+    <span class="mono">{{ anchor_version }}</span>
+  </footer>
+</main>
+</body>
+</html>

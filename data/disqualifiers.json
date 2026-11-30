@@ -1,0 +1,21 @@
+{
+  "version": "dq-v1",
+  "classes": [
+    {
+      "id": "sanctioned_entity",
+      "label": "Sanctions exposure",
+      "rule": "Entity or a named beneficial owner appears on a consolidated sanctions list."
+    },
+    {
+      "id": "shell_ownership",
+      "label": "Obscured ownership",
+      "rule": "Ownership deliberately structured across jurisdictions to prevent identification."
+    },
+    {
+      "id": "predicate_offence",
+      "label": "Predicate offence finding",
+      "rule": "Unresolved adverse finding on a predicate offence, evidenced by court or regulator."
+    }
+  ],
+  "enforcement": "A disqualifier finding cannot take effect without a named human verifier and a timestamp, enforced at the write path. Absent attestation the record renders PENDING_VERIFICATION."
+}

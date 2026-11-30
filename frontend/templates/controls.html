@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% set active = 'controls' %}
+{% block title %}Controls — Evidence Layer{% endblock %}
+
+{% block content %}
+<h1>Controls</h1>
+<p class="lede">
+  What this system enforces, how each control is proven, and where it is known not to work. The last column is
+  the one worth reading.
+</p>
+
+<h2>Regression gate</h2>
+<div class="notice {{ 'ok' if gate.passed else 'bad' }}">
+  <strong>{{ 'PASS' if gate.passed else 'FAIL' }}</strong> — two locked anchors, tolerance ±0.3, checked
+  <span class="mono">{{ gate.checked_at }}</span>. A pipeline change must reproduce both before a scale run.
+</div>
+<table>
+  <thead><tr><th>Anchor</th><th>Expected</th><th class="num">Actual</th><th class="num">Drift</th><th>Verdict</th><th>Result</th></tr></thead>
+  <tbody>
+  {% for a in gate.anchors %}
+    <tr>
+      <td>{{ a.legal_name }} <span class="faint mono" style="font-size:11.5px">{{ a.counterparty }}</span></td>
+      <td class="num">{{ '%.2f'|format(a.expected) }} ±{{ a.tolerance }}</td>
+      <td class="num">{{ '%.2f'|format(a.actual) if a.actual is not none else '—' }}</td>
+      <td class="num">{{ '%+.2f'|format(a.actual - a.expected) if a.actual is not none else '—' }}</td>
+      <td><span class="chip {{ a.verdict }}">{{ a.verdict.replace('_',' ') }}</span></td>
+      <td><span class="chip {{ 'attested' if a.passed else 'unreviewed' }}">{{ 'pass' if a.passed else 'fail' }}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Review coverage</h2>
+<div class="grid cols-4">
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Fields reviewed</div>
+    <div class="score">{{ '%.0f'|format(coverage.field_coverage * 100) }}%</div>
+    <div class="faint" style="font-size:12px">{{ coverage.fields_human_reviewed }} / {{ coverage.fields_total }}</div>
+  </div>
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Records fully attested</div>
+    <div class="score">{{ coverage.candidates_fully_attested }}</div>
+    <div class="faint" style="font-size:12px">of {{ coverage.candidates_total }}</div>
+  </div>
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Open flags</div>
+    <div class="score">{{ counts.flags }}</div>
+    <div class="faint" style="font-size:12px">{{ counts.high_flags }} high · {{ counts.with_flags }} records</div>
+  </div>
+  <div class="panel">
+    <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Coverage floor</div>
+    <div class="score">{{ '%.0f'|format(coverage.minimum_coverage_to_score * 100) }}%</div>
+    <div class="faint" style="font-size:12px">below this, INDETERMINATE</div>
+  </div>
+</div>
+
+<h2>The control set</h2>
+<table>
+  <thead><tr><th style="width:26%">Control</th><th style="width:30%">Prevents</th><th style="width:30%">Enforced by</th><th>Known limit</th></tr></thead>
+  <tbody>
+    <tr><td><strong>C1</strong> Deterministic scoring</td>
+        <td>The model inventing or drifting a number</td>
+        <td>Code computes the score from anchor values; every figure carries an <span class="mono">applied_rule</span></td>
+        <td>Anchor values themselves are model output</td></tr>
+    <tr><td><strong>C2</strong> Fail-closed human gate</td>
+        <td>An automated finding producing an adverse verdict</td>
+        <td>A disqualifier requires a named verifier; without one the record is PENDING_VERIFICATION</td>
+        <td>Requires a verifier to exist and act</td></tr>
+    <tr><td><strong>C3</strong> Regression anchors</td>
+        <td>Score drift from unrelated changes</td>
+        <td>Two locked records, ±0.3, gate recorded per change</td>
+        <td>Two anchors do not cover ten dimensions</td></tr>
+    <tr><td><strong>C4</strong> Structural validator</td>
+        <td>Self-contradiction: a summary that argues the opposite of its score</td>
+        <td>Named pattern scan, typed flags with confidence and field path</td>
+        <td><strong>Not reproducible run to run — see F10</strong></td></tr>
+    <tr><td><strong>C5</strong> Review ledger</td>
+        <td>"How much of this has a person actually looked at?"</td>
+        <td>Field-level attestation with reviewer and timestamp</td>
+        <td>Coverage is 39% here, and shown as such</td></tr>
+    <tr><td><strong>C6</strong> Evidence sufficiency</td>
+        <td>Scores with no supporting source</td>
+        <td>A dimension with no source is refused a number, not scored zero</td>
+        <td>A source can be weak; tiering is separate</td></tr>
+    <tr><td><strong>C7</strong> Source tiers</td>
+        <td>Low-authority evidence carrying a high-authority claim</td>
+        <td>Explicit hierarchy; disqualifier-class findings require an official record</td>
+        <td>Tier assigned at ingestion</td></tr>
+    <tr><td><strong>C8</strong> Corrections log</td>
+        <td>Silent methodology drift</td>
+        <td>Dated entries, versioned records, audit row in the same transaction</td>
+        <td>Depends on the correction being recorded</td></tr>
+    <tr><td><strong>C9</strong> Per-route authorisation</td>
+        <td>Unauthenticated writes to published data</td>
+        <td>Mutating routes require an admin key; unconfigured server returns 503</td>
+        <td>Read paths are public by design</td></tr>
+    <tr><td><strong>C10</strong> Kill switch</td>
+        <td>Publishing something defensible technically but unwise</td>
+        <td>
+          {% if state.publication_suspended %}
+            <span class="chip PENDING_VERIFICATION">suspended</span>
+            <div class="faint mono" style="font-size:11.5px;margin-top:4px">{{ state.suspended_reason }} · {{ state.suspended_at }}</div>
+          {% else %}
+            armed, not engaged
+          {% endif %}
+        </td>
+        <td>State is in memory in this demo; the reference deployment persists the decision</td></tr>
+    <tr><td><strong>C11</strong> Run traceability</td>
+        <td>An unexplainable figure</td>
+        <td>Every record carries run id, trace id, model, prompt version and cost</td>
+        <td>Recorded fixture in this demo, live trace in the reference deployment</td></tr>
+  </tbody>
+</table>
+
+<h2>Failure register</h2>
+<div class="panel">
+  <p style="margin:0 0 10px">
+    Ten controls were bought with ten mistakes. Each entry names the failure, the root cause, the control that
+    followed and the property that proves it — including two that are still open.
+  </p>
+  <a href="/failure-register">Read the failure register →</a>
+</div>
+{% endblock %}

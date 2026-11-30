@@ -1,0 +1,275 @@
+"""Evidence Layer — a reference implementation of an auditable LLM pipeline.
+
+Run:  uvicorn app.main:app --reload --port 8080
+
+The demo runs in deterministic replay: no model is called, no key is needed, and
+every published figure is reproducible from the fixtures. That is deliberate —
+reproducibility is the claim.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+
+from .scoring import ANCHOR_VERSION, MIN_COVERAGE, assess, load_anchors
+
+BASE = Path(__file__).resolve().parents[2]
+DATA = BASE / "data"
+
+ANCHORS = load_anchors(DATA / "anchors.json")
+DISQUALIFIERS = json.loads((DATA / "disqualifiers.json").read_text())
+GOLDEN = {"CP-0001": (9.79, 0.3), "CP-0002": (7.50, 0.3)}
+
+app = FastAPI(title="Evidence Layer", version="1.0.0")
+app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="static")
+templates = Jinja2Templates(directory=str(BASE / "frontend" / "templates"))
+
+# C10 — the kill switch. Config, not code: the state is recorded and reversible.
+STATE = {
+    "publication_suspended": False,
+    "suspended_at": None,
+    "suspended_reason": None,
+    "suspension_log": [],
+}
+
+
+def load_records() -> dict:
+    return {
+        p.stem: json.loads(p.read_text())
+        for p in sorted((DATA / "counterparties").glob("*.json"))
+    }
+
+
+def load_evidence(eid: str) -> dict | None:
+    p = DATA / "evidence" / f"{eid}.json"
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def assessments() -> list[dict]:
+    return [assess(r, ANCHORS) for r in load_records().values()]
+
+
+# ── auth (C9) ────────────────────────────────────────────────────────────────
+ADMIN_KEY = os.getenv("EVIDENCE_ADMIN_KEY", "")
+
+
+def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
+    """Mutating routes only. An unconfigured server never treats a missing key as a match."""
+    if not ADMIN_KEY:
+        raise HTTPException(status_code=503, detail="EVIDENCE_ADMIN_KEY not configured")
+    if not x_admin_key or x_admin_key != ADMIN_KEY:
+        raise HTTPException(status_code=403, detail="Invalid or missing X-Admin-Key header")
+
+
+# ── pages ────────────────────────────────────────────────────────────────────
+@app.get("/", response_class=HTMLResponse)
+def index(request: Request):
+    rows = assessments()
+    order = {
+        "REJECTED": 0, "PENDING_VERIFICATION": 1, "INDETERMINATE": 2,
+        "HIGH_RISK": 3, "ENHANCED_DUE_DILIGENCE": 4, "MODERATE_RISK": 5, "LOW_RISK": 6,
+    }
+    rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["legal_name"]))
+    return templates.TemplateResponse(
+        request, "index.html",
+        {"rows": rows, "state": STATE, "anchor_version": ANCHOR_VERSION},
+    )
+
+
+@app.get("/c/{cid}", response_class=HTMLResponse)
+def record_page(request: Request, cid: str):
+    rec = load_records().get(cid)
+    if not rec:
+        raise HTTPException(404, "No such counterparty")
+    a = assess(rec, ANCHORS)
+    ids = [eid for d in a["dimensions"] for eid in d["sources"]]
+    ids += [eid for c in rec.get("disqualifier_candidates", []) for eid in c["sources"]]
+    return templates.TemplateResponse(
+        request, "record.html",
+        {
+            "rec": rec, "a": a, "state": STATE, "anchor_version": ANCHOR_VERSION,
+            "evidence": {eid: load_evidence(eid) for eid in ids},
+        },
+    )
+
+
+@app.get("/evidence/{eid}", response_class=HTMLResponse)
+def evidence_page(request: Request, eid: str):
+    doc = load_evidence(eid)
+    if not doc:
+        raise HTTPException(404, "No such evidence document")
+    return templates.TemplateResponse(request, "evidence.html", {"doc": doc})
+
+
+@app.get("/controls", response_class=HTMLResponse)
+def controls_page(request: Request):
+    return templates.TemplateResponse(request, "controls.html", controls_context())
+
+
+@app.get("/failure-register", response_class=HTMLResponse)
+def failure_register(request: Request):
+    return templates.TemplateResponse(
+        request, "failures.html",
+        {"failures": FAILURES, "anchor_version": ANCHOR_VERSION},
+    )
+
+
+@app.get("/corrections", response_class=HTMLResponse)
+def corrections(request: Request):
+    entries = []
+    for rec in load_records().values():
+        for c in rec.get("corrections", []):
+            entries.append({**c, "counterparty": rec["id"], "legal_name": rec["legal_name"]})
+    entries.sort(key=lambda e: e["date"], reverse=True)
+    return templates.TemplateResponse(
+        request, "corrections.html", {"entries": entries}
+    )
+
+
+# ── api ──────────────────────────────────────────────────────────────────────
+@app.get("/api/anchor-version")
+def api_anchor_version():
+    return {"anchor_version": ANCHOR_VERSION}
+
+
+@app.get("/api/counterparties")
+def api_list():
+    return {
+        "anchor_version": ANCHOR_VERSION,
+        "publication_suspended": STATE["publication_suspended"],
+        "counterparties": assessments(),
+    }
+
+
+@app.get("/api/counterparty/{cid}")
+def api_one(cid: str):
+    rec = load_records().get(cid)
+    if not rec:
+        raise HTTPException(404, "No such counterparty")
+    return assess(rec, ANCHORS)
+
+
+@app.get("/api/coverage")
+def api_coverage():
+    recs = load_records()
+    fields_total = fields_reviewed = candidates_attested = 0
+    for rec in recs.values():
+        review = rec.get("review", {})
+        fields_total += len(ANCHORS["dimensions"])
+        fields_reviewed += sum(
+            1 for v in review.values() if v.get("state") == "human_reviewed"
+        )
+        if review and all(
+            v.get("state") == "human_reviewed" for v in review.values()
+        ):
+            candidates_attested += 1
+    return {
+        "fields_total": fields_total,
+        "fields_human_reviewed": fields_reviewed,
+        "field_coverage": round(fields_reviewed / fields_total, 3) if fields_total else 0.0,
+        "candidates_total": len(recs),
+        "candidates_fully_attested": candidates_attested,
+        "minimum_coverage_to_score": MIN_COVERAGE,
+    }
+
+
+@app.get("/api/gate")
+def api_gate():
+    return {"gate": gate_result(), "anchors": GOLDEN, "anchor_version": ANCHOR_VERSION}
+
+
+@app.post("/api/attest/{cid}/{dimension}", dependencies=[Depends(require_admin)])
+def attest(cid: str, dimension: str, payload: dict):
+    """The human gate. Records a named attestation; refuses an unnamed one."""
+    by = (payload or {}).get("by")
+    if not by:
+        raise HTTPException(422, "an attestation requires a named reviewer")
+    if dimension not in ANCHORS["dimensions"]:
+        raise HTTPException(404, "no such dimension")
+    return {
+        "status": "recorded",
+        "counterparty": cid,
+        "dimension": dimension,
+        "by": by,
+        "note": "The reference deployment appends a version and a ledger row. The demo is "
+                "read-only on disk so the fixture stays reproducible.",
+    }
+
+
+@app.post("/api/suspend", dependencies=[Depends(require_admin)])
+def suspend(payload: dict):
+    """C10 — suspend publication. Recorded with a reason and a timestamp."""
+    STATE["publication_suspended"] = bool((payload or {}).get("suspended", True))
+    STATE["suspended_at"] = (payload or {}).get("at")
+    STATE["suspended_reason"] = (payload or {}).get("reason")
+    STATE["suspension_log"].append(
+        {
+            "suspended": STATE["publication_suspended"],
+            "reason": STATE["suspended_reason"],
+            "at": STATE["suspended_at"],
+        }
+    )
+    return {"publication_suspended": STATE["publication_suspended"]}
+
+
+def gate_result() -> dict:
+    """C3 — the regression gate. Two locked expectations, plus or minus 0.3."""
+    recs = load_records()
+    rows, passed = [], True
+    for cid, (expected, tol) in GOLDEN.items():
+        a = assess(recs[cid], ANCHORS)
+        ok = a["overall_score"] is not None and abs(a["overall_score"] - expected) <= tol
+        passed = passed and ok
+        rows.append(
+            {
+                "counterparty": cid,
+                "legal_name": a["legal_name"],
+                "expected": expected,
+                "tolerance": tol,
+                "actual": a["overall_score"],
+                "verdict": a["verdict"],
+                "passed": ok,
+            }
+        )
+    return {
+        "passed": passed,
+        "checked_at": "2026-11-30T16:00:00Z",
+        "anchors": rows,
+        "note": "A pipeline change must reproduce both anchors inside tolerance before a "
+                "scale run is permitted.",
+    }
+
+
+def controls_context() -> dict:
+    rows = assessments()
+    cov = api_coverage()
+    flag_count = sum(len(r["flags"]) for r in rows)
+    high_flags = sum(
+        1 for r in rows for f in r["flags"] if f.get("confidence") == "high"
+    )
+    return {
+        "gate": gate_result(),
+        "coverage": cov,
+        "state": STATE,
+        "anchor_version": ANCHOR_VERSION,
+        "counts": {
+            "counterparties": len(rows),
+            "flags": flag_count,
+            "high_flags": high_flags,
+            "with_flags": sum(1 for r in rows if r["flags"]),
+            "rejected": sum(1 for r in rows if r["verdict"] == "REJECTED"),
+            "pending": sum(1 for r in rows if r["verdict"] == "PENDING_VERIFICATION"),
+            "indeterminate": sum(1 for r in rows if r["verdict"] == "INDETERMINATE"),
+        },
+    }
+
+
+_fr = BASE / "data" / "failure_register.json"
+FAILURES = json.loads(_fr.read_text()) if _fr.exists() else []
