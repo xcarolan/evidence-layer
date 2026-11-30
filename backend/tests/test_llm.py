@@ -78,6 +78,17 @@ def test_a_normally_worded_zero_is_accepted():
     assert llm._validate(ok["dimensions"], ANCHORS, ALLOWED) == []
 
 
+def test_a_legitimate_negative_with_incidental_wording_is_accepted():
+    """'Plan exists but untested' naturally says 'no evidence' — of testing, not of the plan."""
+    ok = good()
+    ok["dimensions"]["operational_resilience"]["score"] = -1
+    ok["dimensions"]["operational_resilience"]["summary"] = (
+        "A business continuity plan is listed in the trust portal, but there is no evidence "
+        "of it ever being tested, and no recovery objectives are published."
+    )
+    assert llm._validate(ok["dimensions"], ANCHORS, ALLOWED) == []
+
+
 def test_null_with_no_sources_is_allowed():
     """Refusing to score is always permitted; that is the whole point."""
     ok = good()

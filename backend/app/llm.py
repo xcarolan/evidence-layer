@@ -227,14 +227,18 @@ def _validate(dims: dict, anchors: dict, allowed: set[str]) -> list[str]:
             problems.append(f"{dim}: cites unidentified evidence {unknown}")
         if score is not None and not sources:
             problems.append(f"{dim}: has a score but cites no evidence")
-        # A summary that admits the evidence is absent cannot carry a number. This is the
-        # failure mode that produced a MODERATE_RISK verdict for a company whose finances
-        # were never disclosed: score 0 on an anchor that meant "no data".
+        # A summary that admits the dimension's evidence is absent cannot carry a number.
+        # This caught a MODERATE_RISK verdict for a company whose finances were never
+        # disclosed — score 0 on an anchor that meant "no data". The phrase list is
+        # deliberately narrow: a legitimate "-1: plan exists but untested" summary also
+        # contains the words "no evidence", and must not be rejected.
         if score is not None:
             text = (d.get("summary") or "").lower()
-            absence = ("no evidence", "not provided", "insufficient evidence", "no financial statements",
-                       "results unavailable", "not determinable from available records",
-                       "no screening performed", "nothing documented", "no attestation available")
+            absence = ("no evidence was supplied", "no evidence was provided",
+                       "no evidence has been supplied", "not provided in the bundle",
+                       "the bundle contains no", "no financial statements",
+                       "not determinable from available records", "no attestation available",
+                       "nothing documented", "no screening was performed")
             hit = next((m for m in absence if m in text), None)
             if hit:
                 problems.append(
