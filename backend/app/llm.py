@@ -108,10 +108,22 @@ def coverage(anchors: dict, evidence: list[dict]) -> dict[str, list[dict]]:
     return {dim: qualifying(anchors, evidence, dim) for dim in anchors["dimensions"]}
 
 
+def _fact_definitions(anchors: dict, dim: str) -> str:
+    """The fact vocabulary for a mechanical dimension, one fact + definition per line."""
+    meta = anchors["dimensions"][dim]["mechanical"]
+    defs = meta.get("definitions") or {}
+    lines = []
+    for k in meta.get("facts") or []:
+        line = f"  - {k}"
+        if k in defs:
+            line += f": {defs[k]}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 def _mechanical_section(anchors: dict, dim: str) -> str:
     """The prompt block for a dimension whose anchor code, not the model, decides."""
-    meta = anchors["dimensions"][dim]["mechanical"]
-    keys = "\n".join(f"  - {k}" for k in meta["facts"])
+    keys = _fact_definitions(anchors, dim)
     return (
         f"DIMENSION: {dim}\n"
         f"MECHANICAL DIMENSION — DO NOT CHOOSE AN ANCHOR.\n"
@@ -340,6 +352,7 @@ def validate_proposal(anchors: dict, entity: dict, evidence: list[dict],
             blocks.append(
                 f"DIMENSION: {dim}\n"
                 f"MECHANICAL — you are checking FACTS, not an anchor.\n"
+                f"FACT DEFINITIONS:\n{_fact_definitions(anchors, dim)}\n"
                 f"PRODUCER CLAIMS THESE FACTS: {json.dumps(v['facts'], sort_keys=True)}\n"
                 f"PRODUCER'S REASONING: {v.get('summary', '')}\n"
                 f"EVIDENCE IT CITED\n{doc_txt}"

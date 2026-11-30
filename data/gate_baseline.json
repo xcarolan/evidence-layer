@@ -1,5 +1,5 @@
 {
-  "rubric_sha": "e167070905a1ac0af59f3e950cacfaa04cfe2588c3edcab85db511e845f2cef3",
+  "rubric_sha": "e9f8dee6531ce05551c02d131174e5d0eb3cbc15bf97a7fdcb2cf37c0a4fc505",
   "anchor_version": "anchor-v1.6",
-  "note": "Recorded baseline for the run gate. Editing data/anchors.json changes this hash and blocks new runs until this file is updated deliberately \u2014 the same act as re-baselining the golden anchors in backend/tests/test_scoring.py and backend/app/main.py."
+  "note": "Recorded baseline for the run gate. Editing data/anchors.json changes this hash and blocks new runs until this file is updated deliberately — the same act as re-baselining the golden anchors in backend/tests/test_scoring.py and backend/app/main.py."
 }

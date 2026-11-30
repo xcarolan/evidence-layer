@@ -25,19 +25,23 @@
 <div class="panel">
   <p class="faint" style="font-size:13px;margin:0 0 12px">
     Supply the documents yourself. The model may only cite what you paste here, so an invented source is
-    rejected before it can reach a record. Separate documents with a line containing three dashes; the first
-    line of each block becomes its title.
+    rejected before it can reach a record. Separate documents with a line of three dashes; each block's first
+    line is "Title | evidence-class". The class is what the rubric scores against — supply enough documents
+    to cover at least 60% of the weighted dimensions, or the record publishes INDETERMINATE.
   </p>
   <div class="grid cols-3" style="margin-bottom:10px">
     <input id="e_name" placeholder="Legal name" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
     <input id="e_jur" placeholder="Jurisdiction (e.g. GB)" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
     <input id="e_sector" placeholder="Sector" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
   </div>
-  <textarea id="e_docs" rows="7" placeholder="Audited financial statements FY2025
-Unqualified opinion. Net margin 11.4%...
+  <textarea id="e_docs" rows="8" placeholder="Audited accounts FY2025 | audited_accounts
+Unqualified opinion. Net margin 11.4%.
 ---
-Companies House register extract
-Beneficial owners: two natural persons..." style="width:100%;padding:10px;border:1px solid var(--rule);border-radius:4px;font-family:var(--mono);font-size:12.5px"></textarea>
+Sanctions screening | sanctions_screening
+Screened against OFAC, UN and EU lists. Zero matches.
+---
+Ownership register extract | ownership_filing
+Beneficial owners: two natural persons disclosed." style="width:100%;padding:10px;border:1px solid var(--rule);border-radius:4px;font-family:var(--mono);font-size:12.5px"></textarea>
   <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
     <button id="addrun" style="padding:7px 16px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer;font-weight:600">Add and run →</button>
     <span class="faint" style="font-size:12.5px" id="modelinfo">checking provider…</span>

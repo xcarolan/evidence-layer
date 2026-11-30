@@ -58,7 +58,15 @@
           "open_high_severity_findings",
           "independent_attestation_current",
           "surveillance_audit_passed_current_cycle"
-        ]
+        ],
+        "definitions": {
+          "breach_undisclosed": "a breach of customer data was not disclosed to the affected parties or the regulator",
+          "breach_disclosed": "a breach was disclosed",
+          "remediation_complete": "remediation of a disclosed breach is complete",
+          "open_high_severity_findings": "an independent test (e.g. a penetration test) found open high-severity findings",
+          "independent_attestation_current": "a current independent attestation OR certification (e.g. ISO 27001) covers the relevant controls",
+          "surveillance_audit_passed_current_cycle": "a surveillance audit or test passed in the current cycle"
+        }
       }
     },
     "ownership_transparency": {
