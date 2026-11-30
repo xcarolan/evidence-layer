@@ -14,7 +14,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-from app.scoring import ANCHOR_VERSION, MIN_COVERAGE, assess, score_dimension  # noqa: E402
+from app.scoring import (  # noqa: E402
+    ANCHOR_VERSION,
+    MECHANICAL_PROCEDURES,
+    MIN_COVERAGE,
+    assess,
+    publish_score,
+    score_dimension,
+)
 
 ANCHORS = json.loads((ROOT / "data" / "anchors.json").read_text())
 RECORDS = {p.stem: json.loads(p.read_text()) for p in (ROOT / "data" / "counterparties").glob("*.json")}
@@ -118,11 +125,85 @@ def test_review_state_reflects_attestations():
 def test_every_fixture_kind_is_in_the_canonical_vocabulary():
     """The two-vocabularies trap: a fixture kind outside the rubric's ``requires``
     would match zero coverage in live mode. Assert one vocabulary, end to end."""
+    from app import disqualifiers
+
     requires = {c for dim in ANCHORS["dimensions"].values() for c in dim.get("requires", [])}
     non_scoring = {"registry_extract", "unclassified"}
+    # A disqualifier-only class (court_or_regulator_record) is part of the vocabulary even
+    # though no dimension scores against it — the alternative is a rule with no admissible class.
+    vocabulary = requires | non_scoring | disqualifiers.OFFICIAL_CLASSES
     for p in (ROOT / "data" / "evidence").glob("*.json"):
         doc = json.loads(p.read_text())
-        assert doc["kind"] in (requires | non_scoring), (p.stem, doc["kind"])
+        assert doc["kind"] in vocabulary, (p.stem, doc["kind"])
+
+
+def test_rounding_cannot_promote_a_score_across_a_band_floor():
+    """Insurance for ARCHITECTURE §11: a new dimension makes these values reachable."""
+    assert publish_score(7.996) == 7.99          # rounded 8.00 would have published LOW_RISK
+    assert publish_score(2.4999) == 2.49         # rounded 2.50 would have published ENHANCED
+    assert publish_score(8.0) == 8.0             # an exact floor is not dragged down
+
+
+def test_mechanical_dimension_computes_the_anchor_in_code():
+    out = score_dimension("data_protection", {
+        "facts": {"independent_attestation_current": True,
+                  "surveillance_audit_passed_current_cycle": True},
+        "sources": ["EV-1005"]}, ANCHORS)
+    assert out["score"] == 2 and out["scaled"] == 10.0
+    assert "rule=mechanical" in out["applied_rule"]
+    assert out["mechanical"]["why"] == "attested_and_audited"
+
+
+def test_a_recorded_anchor_cannot_override_the_procedure():
+    """The claim: on this dimension the model does not get the last word on the digit."""
+    out = score_dimension("data_protection", {
+        "score": -2,
+        "facts": {"independent_attestation_current": True,
+                  "surveillance_audit_passed_current_cycle": True},
+        "sources": ["EV-1005"]}, ANCHORS)
+    assert out["score"] == 2
+    assert out["mechanical"]["recorded_anchor"] == -2
+
+
+def test_mechanical_dimension_refuses_when_the_facts_do_not_reach_an_anchor():
+    out = score_dimension("data_protection", {"facts": {}, "sources": ["EV-1005"]}, ANCHORS)
+    assert out["score"] is None and out["evidence_ok"] is False
+    assert "carried=null" in out["applied_rule"]
+
+
+def test_mechanical_dimension_still_requires_a_source():
+    out = score_dimension("data_protection",
+                          {"facts": {"independent_attestation_current": True}}, ANCHORS)
+    assert out["score"] is None and "no_source_cited" in out["applied_rule"]
+
+
+def test_every_mechanical_dimension_names_a_known_procedure():
+    for dim, meta in ANCHORS["dimensions"].items():
+        if meta.get("mechanical"):
+            assert meta["mechanical"]["procedure"] in MECHANICAL_PROCEDURES, dim
+            assert meta["mechanical"]["facts"], dim
+
+
+def test_fixture_facts_reproduce_every_recorded_anchor():
+    """Migration proof: the procedure agrees with every anchor the corpus already carried."""
+    for cid, rec in RECORDS.items():
+        for dim, dd in rec["dimensions"].items():
+            if not ANCHORS["dimensions"][dim].get("mechanical") or not dd.get("sources"):
+                continue
+            assert score_dimension(dim, dd, ANCHORS)["score"] == dd["score"], (cid, dim)
+
+
+def test_every_disqualifier_in_the_corpus_is_admissible_under_c7():
+    from app import disqualifiers
+
+    evidence = {p.stem: json.loads(p.read_text())
+                for p in (ROOT / "data" / "evidence").glob("*.json")}
+    checked = 0
+    for cid, rec in RECORDS.items():
+        for candidate in rec.get("disqualifier_candidates", []):
+            assert disqualifiers.validate_candidate(candidate, evidence) == [], cid
+            checked += 1
+    assert checked >= 3  # the corpus exercises verified and unverified findings
 
 
 def test_every_citation_matches_its_dimensions_vocabulary():

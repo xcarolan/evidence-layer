@@ -30,7 +30,10 @@
       "sources": [
         "EV-1024"
       ],
-      "no_evidence": false
+      "no_evidence": false,
+      "facts": {
+        "independent_attestation_current": false
+      }
     },
     "ownership_transparency": {
       "score": 0,

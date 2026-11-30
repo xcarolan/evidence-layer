@@ -5,6 +5,7 @@ can render the pipeline without holding a request open, and a test can walk it t
 completion without sleeping.
 """
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("EVIDENCE_ADMIN_KEY", "test-key")
 
 from app import runner, store  # noqa: E402
-from app.scoring import assess, load_anchors  # noqa: E402
+from app.scoring import assess, load_anchors, rubric_fingerprint  # noqa: E402
 
 ANCHORS = load_anchors(ROOT / "data" / "anchors.json")
 KEY = "test-key"
@@ -37,6 +38,23 @@ def run_to_completion(spec_id):
         if result["done"]:
             break
     return result["job"]
+
+
+def test_the_trace_names_the_prompt_and_rubric_it_ran_under():
+    job = run_to_completion("SPEC-01")
+    trace = store.get(job["record_id"])["trace"]
+    assert trace["prompt_version"].startswith("prompt-")
+    assert trace["prompt_version"] != "policy_v7"   # the literal this replaced
+    assert trace["validator_prompt_version"].startswith("watson-")
+    assert trace["rubric_sha"] == rubric_fingerprint()
+
+
+def test_the_prompt_version_moves_when_the_prompt_does(monkeypatch):
+    from app import llm
+
+    before = llm.prompt_version()
+    monkeypatch.setattr(llm, "SYSTEM", llm.SYSTEM + "\nOne more rule.")
+    assert llm.prompt_version() != before
 
 
 def test_a_job_advances_one_stage_per_call():
@@ -91,6 +109,15 @@ def test_new_record_enters_the_review_queue_unreviewed():
     job = run_to_completion("SPEC-01")
     rec = store.get(job["record_id"])
     assert all(v["state"] == "pending_review" for v in rec["review"].values())
+
+
+def test_a_disagreeing_recorded_anchor_raises_a_triage_flag():
+    """The procedure already won; the flag exists so a person sees the corpus moved."""
+    rec = json.loads(json.dumps(store.get("CP-0001")))
+    assert runner._validate(rec) == []
+    rec["dimensions"]["data_protection"]["score"] = -2
+    flags = runner._validate(rec)
+    assert any(f["type"] == "mechanical_anchor_mismatch" for f in flags)
 
 
 def test_running_twice_allocates_a_new_id():

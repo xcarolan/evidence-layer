@@ -52,7 +52,7 @@ and a test can walk the same path deterministically without sleeping.
 | # | Stage | Runs | Reads | Writes | Can fail the job |
 |---|---|---|---|---|---|
 | 1 | `research` | Sherlock | entity, rubric | evidence rows + `spec.document_ids` | yes — no provider, or provider unavailable |
-| 2 | `propose` | Sherlock | evidence, rubric | `spec.dimensions[*].score/summary/sources` | yes — proposal refused twice |
+| 2 | `propose` | Sherlock | evidence, rubric | `spec.dimensions[*].score/summary/sources` (facts, for a mechanical dimension) | yes — proposal refused twice |
 | 3 | `validate` | Watson | proposal + cited evidence | `score = null` on any anchor it refuses | yes — validator cannot run |
 | 4 | `compute` | code | surviving anchors | score, coverage, verdict | no — it always produces a verdict |
 | 5 | `review` | code | dimensions | review queue rows | no |
@@ -89,6 +89,16 @@ Rules encoded in Watson's prompt (`llm.WATSON_SYSTEM`):
 A validator that cannot run **fails the job**. Silently passing an unvalidated proposal is
 the worst available outcome.
 
+**A mechanical dimension changes what is asked, not who decides.** `data_protection` is not
+anchored by either agent: the model supplies affirmative facts and
+`scoring.data_protection_v1` applies the rubric's procedure. Watson still receives the claimed
+facts and the evidence cited for them, and a refusal clears the facts — so the adversarial pass
+survives the change of shape rather than being skipped because no anchor was supplied.
+
+**Nothing the model says about a mechanical dimension can carry a number.** `llm._validate`
+refuses a proposal that puts a score on it. The fence is that the digit is not the model's to
+supply at all — not that it happens to agree with the procedure.
+
 ## 6. Evidence: classes, requirements, coverage
 
 Every dimension declares the evidence classes that can satisfy it (`data/anchors.json`):
@@ -120,11 +130,20 @@ Evidence arrives three ways, and each document keeps its provenance:
 | Companies House | — | `true` | register, PSC, accounts history |
 | NZ Companies Register | `nzbn-api` / `public-register-html` | `true` | HTML fallback is labelled as such |
 
+`data_protection` is **mechanical**: its anchor is computed from affirmative facts — breach
+state, attestation currency, an audit in the cycle — by a procedure in `scoring.py`. The facts
+are affirmative-only (absent means unknown, never clean), and a fact set that reaches no
+documented anchor is refused rather than invented.
+
 ## 7. The scoring boundary
 
 `scoring.assess(record, anchors)` is pure and deterministic. Anchors are integers −2..+2;
 each maps to a 0–10 scale; the total is the weighted mean over dimensions that carry
 evidence. Nothing in scoring consults a model.
+
+`publish_score` rounds to the published precision without letting the rounding cross a band
+floor. With the current five dimensions and weights 3/4/2/2/1 the reachable grid never lands in
+a floor's last 0.005, so this is insurance for §11 rather than a fix — the test says so too.
 
 Verdict precedence, in order:
 
@@ -136,7 +155,7 @@ Verdict precedence, in order:
 4. Otherwise a score band → `LOW_RISK` / `MODERATE_RISK` / `HIGH_RISK`.
 
 Every record carries `applied_rule`, e.g.
-`anchor-v1.5:verdict=indeterminate;rule=insufficient_coverage;coverage=0.17`.
+`anchor-v1.6:verdict=indeterminate;rule=insufficient_coverage;coverage=0.17`.
 
 ## 8. Determinism boundary
 
@@ -148,6 +167,7 @@ Every record carries `applied_rule`, e.g.
 | Sherlock's classifier | no | model judgement, bounded vocabulary, reason recorded |
 | Sherlock's proposal | no | model judgement |
 | Watson | best-effort | temperature 0 + fixed seed pins the sampler; still model judgement |
+| mechanical dimension (facts → anchor) | **yes** | pure procedure, pinned by a fixture-migration test |
 
 The reproducibility claim applies to the *control layer*, not to retrieval or inference.
 Watson is pinned with temperature 0 and a fixed seed (`EVIDENCE_SEED`), which makes the validator reproducible
@@ -158,13 +178,15 @@ guarantee. `EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole 
 
 | Module | Lines | Responsibility | Must not |
 |---|---|---|---|
-| `store.py` | 143 | records + evidence seeded from fixtures; JSON persistence of the runtime delta | overwrite a fixture |
-| `scoring.py` | 198 | anchors → score → verdict; the pure core | call a model |
-| `llm.py` | 356 | provider transport, citation fence, Watson prompt, sampler pinning | decide coverage |
-| `researcher.py` | 227 | discovery plan, fetch, classify, gap reporting | admit a page it could not read |
-| `registries.py` | 499 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
-| `runner.py` | 397 | stage sequencing, coverage gating, downgrade on refusal | let a stage silently pass |
-| `main.py` | 394 | HTTP surface, admin auth, kill-switch persistence | hold business rules |
+| `store.py` | 175 | records + evidence seeded from fixtures; JSON persistence of the runtime delta and the finding overlay | overwrite a fixture |
+| `scoring.py` | 350 | anchors → score → verdict; mechanical procedures; band-floor guard; the pure core | call a model |
+| `llm.py` | 436 | provider transport, citation fence, fact/proposal validation, Watson prompt, sampler pinning, prompt versioning | decide coverage |
+| `disqualifiers.py` | 68 | C7: which evidence classes can carry a finding, enforced at the write path | admit a finding with no official record |
+| `gate.py` | 116 | rubric fingerprint, recorded baseline, refuse a run under an unbaselined rubric | let a drifted rubric start a run |
+| `researcher.py` | 231 | discovery plan, fetch, classify, gap reporting | admit a page it could not read |
+| `registries.py` | 507 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
+| `runner.py` | 436 | stage sequencing, coverage gating, downgrade on refusal, run gate | let a stage silently pass |
+| `main.py` | 447 | HTTP surface, admin auth, disqualifier write path, kill-switch enforcement | hold business rules |
 
 ## 10. Invariants
 
@@ -185,6 +207,11 @@ test is a wish, not a guarantee.
 | 10 | Coverage never comes from a model's opinion of what it had | `test_coverage_is_computed_from_document_class_not_model_opinion` |
 | 11 | A page that could not be fetched is not evidence | `test_an_unreadable_page_is_not_evidence` |
 | 12 | The rubric version is read from the rubric file, not hardcoded | `test_anchor_version_is_read_from_the_rubric_file` |
+| 13 | A mechanical dimension's anchor comes from the facts procedure, not a recorded score | `test_a_recorded_anchor_cannot_override_the_procedure`, `test_fixture_facts_reproduce_every_recorded_anchor` |
+| 14 | A finding whose class needs an official record cannot be written without one | `test_a_finding_sourced_to_commentary_is_refused`, `test_every_disqualifier_in_the_corpus_is_admissible_under_c7` |
+| 15 | A suspended switch withholds served output, not just the styling | `test_publication_suspension_withholds_served_output` |
+| 16 | No run starts under a rubric the recorded baseline does not match | `test_a_run_is_refused_when_the_rubric_drifted` |
+| 17 | The prompt version in a trace is derived from the prompt text | `test_the_prompt_version_moves_when_the_prompt_does`, `test_the_trace_names_the_prompt_and_rubric_it_ran_under` |
 
 Two invariants are enforced by construction rather than by a test of their own: that
 `research` never claims retrieval it did not perform (the live branch has no retrieval call
@@ -201,7 +228,19 @@ for classes it already satisfied.
 **A new dimension** — add it to `data/anchors.json` with `weight`, `anchors` (−2..+2) and
 `requires`; add a search plan entry in `researcher.PLAN` for every class it requires
 (`test_every_required_class_has_a_search_plan` enforces this), and a weighted score will
-appear automatically.
+appear automatically. While you are there, re-baseline the gate: editing the rubric changes its
+hash, and every run is blocked until `data/gate_baseline.json` is updated deliberately.
+
+**A new mechanical dimension** — add a `mechanical` block to the dimension in the rubric
+(`procedure`, `facts`) and a `def <procedure>(facts) -> (anchor | None, why)` in
+`scoring.MECHANICAL_PROCEDURES`. Return `None` for a fact set the rubric cannot place; the
+dimension is then refused rather than scored. The fixture-migration test will tell you which
+records now disagree.
+
+**A new disqualifier class** — add it to `data/disqualifier_rules.json` with the classes that
+can carry it. If no existing evidence class can, add one to the vocabulary first: a category
+whose rule names no admissible source is a rule that cannot be enforced, which is how
+`predicate_offence` went unimplemented until `court_or_regulator_record` existed.
 
 **A new provider** — add a `_call_<provider>` in `llm.py` returning
 `{data, usage, raw_model, cost_usd}` and a branch in `provider()`. OpenRouter is preferred

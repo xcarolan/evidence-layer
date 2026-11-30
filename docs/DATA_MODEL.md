@@ -19,7 +19,7 @@ classes can satisfy the dimension.
 
 ```json
 {
-  "version": "anchor-v1.5",
+  "version": "anchor-v1.6",
   "notes": "Each dimension declares the evidence classes that can satisfy it...",
   "dimensions": {
     "financial_stability": {
@@ -36,12 +36,33 @@ classes can satisfy the dimension.
 }
 ```
 
-Two rules the file must obey, both tested:
+A dimension may also carry a `mechanical` block, in which case the model does not choose its
+anchor:
+
+```json
+"data_protection": {
+  "weight": 2,
+  "mechanical": {
+    "procedure": "data_protection_v1",
+    "facts": ["breach_undisclosed", "breach_disclosed", "remediation_complete",
+              "open_high_severity_findings", "independent_attestation_current",
+              "surveillance_audit_passed_current_cycle"]
+  }
+}
+```
+
+Each record then carries `facts` for that dimension instead of relying on `score`, and
+`scoring.data_protection_v1` computes the anchor. The recorded `score` is retained only as
+`mechanical.recorded_anchor` when the two disagree.
+
+Three rules the file must obey, all tested:
 
 - **`0` means a middling assessment of evidence you have**, never "no data". Absence is
   expressed as `null`, and `null` is the only value excluded from coverage.
 - **`version` is read by `scoring.ANCHOR_VERSION` at import.** Do not hardcode it anywhere
   else; it feeds every `applied_rule` string.
+- **Any edit changes the file's hash**, and `data/gate_baseline.json` records the hash the
+  anchors were established against. Editing the rubric without re-baselining blocks every run.
 
 ## `data/specs.json` — the run inputs (fixtures)
 
@@ -114,13 +135,21 @@ Stored shape (`data/counterparties/*.json`, and what `store.add()` takes):
       "sources": ["EV-R63251"], "no_evidence": false,
       "producer_score": 1,            // present only when Watson downgraded
       "validator_verdict": "unsupported"
+    },
+    "data_protection": {
+      "score": 1, "confidence": "high", "summary": "...", "sources": ["EV-1005"],
+      "facts": {"independent_attestation_current": true,
+                "surveillance_audit_passed_current_cycle": false}
     }
   },
   "validator_flags": [ {"dimension": "...", "type": "...", "confidence": "...", "summary": "..."} ],
   "disqualifier_candidates": [ {"class": "...", "verified_by": null} ],
   "review": { "financial_stability": {"state": "pending_review", "verified_by": null, "at": null} },
   "trace": {"run_id": "RUN-JOB-...", "trace_id": "...", "model": "...",
-            "prompt_version": "policy_v7", "cost_usd": 0.0231,
+            "prompt_version": "prompt-b141a9ec332d",
+            "validator_prompt_version": "watson-5c0f8a2e91d4",
+            "rubric_sha": "e167070905a1ac0a…",
+            "cost_usd": 0.0231,
             "started_at": "...", "mode": "live", "prompt_hash": "b141a9ec332d1325"},
   "corrections": []
 }
@@ -128,6 +157,11 @@ Stored shape (`data/counterparties/*.json`, and what `store.add()` takes):
 
 `review[*].state` is one of `pending_review`, `human_reviewed`, `system_no_flags_raised`,
 `auto_applied_only`.
+
+The ten shipped fixtures carry the legacy literal `"policy_v7"` in `trace.prompt_version`: they
+are recorded runs from before the version was derived from the prompt text. A record produced by
+a run carries the derived `prompt-<hash>` instead (and `rubric_sha` of the rubric it ran under),
+which is what the C11 claim is about.
 
 ## The API view
 
@@ -140,7 +174,7 @@ with resolved labels and anchors:
   "score": 1, "weight": 3, "scaled": 7.5,
   "anchor_text": "Clean going-concern basis; no covenant breach; adequate headroom",
   "sources": ["EV-R63251"],
-  "applied_rule": "anchor-v1.5:dimension=financial_stability;anchor=1;weight=3;evidence=1",
+  "applied_rule": "anchor-v1.6:dimension=financial_stability;anchor=1;weight=3;evidence=1",
   "evidence_ok": true, "confidence": "medium", "summary": "..."
 }
 ```
@@ -175,6 +209,13 @@ A job (`runner.JOBS`) carries one row per stage attempt:
 carry `anchors` or `flags` instead. `cost_usd` is a measured number from OpenRouter, or
 `null` on a provider that does not report cost — never an estimate.
 
+## The finding overlay
+
+Findings written through `POST /api/admin/counterparties/{cid}/disqualifiers` are not written
+into the fixture file. They live in `runtime.json` under `disqualifiers`, keyed by record id, and
+are re-applied when `all_records()` builds its view — so the fixture stays byte-identical (a test
+asserts it), the overlay survives a restart, and `reset()` clears it.
+
 ## Verdicts
 
 | Verdict | Set when |
@@ -182,6 +223,7 @@ carry `anchors` or `flags` instead. `cost_usd` is a measured number from OpenRou
 | `REJECTED` | a disqualifier has `verified_by` — a named human |
 | `PENDING_VERIFICATION` | a disqualifier exists without a verifier |
 | `INDETERMINATE` | weighted coverage < 60% |
+| `SUSPENDED` | the kill switch is engaged; served only, never stored |
 | `LOW_RISK` / `MODERATE_RISK` / `HIGH_RISK` | score bands, above the coverage floor |
 
 `verdict_reason` and `applied_rule` are always populated; `applied_rule` is the audit string

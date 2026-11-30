@@ -1,0 +1,29 @@
+{
+  "version": "dq-rules-v1",
+  "rule": "A disqualifier cannot take effect unless at least one cited document carries an official class for its category. An inadmissible candidate is refused at the write path, never downgraded silently.",
+  "classes": {
+    "sanctioned_entity": {
+      "label": "Sanctions exposure",
+      "official": [
+        "sanctions_screening",
+        "registry_extract"
+      ],
+      "why": "A sanctions determination is a screened-list or register fact, not commentary."
+    },
+    "shell_ownership": {
+      "label": "Obscured ownership",
+      "official": [
+        "ownership_filing",
+        "registry_extract"
+      ],
+      "why": "The claim is about what the register does not disclose, so the register is the source."
+    },
+    "predicate_offence": {
+      "label": "Predicate offence finding",
+      "official": [
+        "court_or_regulator_record"
+      ],
+      "why": "The rubric's own definition requires a court or regulator. No other class can carry it \u2014 which is why this category needed a class the vocabulary did not have."
+    }
+  }
+}

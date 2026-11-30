@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import llm, runner, store
+from . import disqualifiers, gate, llm, runner, store
 from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
@@ -26,7 +26,6 @@ DATA = BASE / "data"
 
 ANCHORS = load_anchors(DATA / "anchors.json")
 DISQUALIFIERS = json.loads((DATA / "disqualifiers.json").read_text())
-GOLDEN = {"CP-0001": (9.79, 0.3), "CP-0002": (7.50, 0.3)}
 
 app = FastAPI(title="Evidence Layer", version="1.0.0")
 app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="static")
@@ -79,6 +78,45 @@ def assessments() -> list[dict]:
     return [assess(r, ANCHORS) for r in load_records().values()]
 
 
+def _suspended_view(a: dict) -> dict:
+    """What a suspended record serves: its identity, and the fact that it is withheld.
+
+    F8's lesson is that a takedown withdraws *output* while the pipeline keeps running. A
+    banner over a page that still prints the number would be the documented-but-unenforced
+    control the failure register warns about, so the payload loses the verdict, the score,
+    the dimension detail and the findings — not just the styling.
+    """
+    return {
+        "counterparty": a["counterparty"],
+        "legal_name": a["legal_name"],
+        "jurisdiction": a["jurisdiction"],
+        "sector": a["sector"],
+        "tier": a.get("tier"),
+        "dimensions": [],
+        "overall_score": None,
+        "coverage": None,
+        "assessed_weight": 0,
+        "total_weight": a["total_weight"],
+        "verdict": "SUSPENDED",
+        "verdict_reason": "publication suspended by the operator",
+        "applied_rule": f"{ANCHOR_VERSION}:verdict=suspended;rule=kill_switch",
+        "disqualifiers": [],
+        "flags": [],
+        "reviewed_dimensions": [],
+        "review_state": "withheld",
+        "suspended": True,
+    }
+
+
+def public_assessment(a: dict) -> dict:
+    """The served shape of one assessment. Withholds everything but identity while suspended."""
+    return _suspended_view(a) if STATE["publication_suspended"] else a
+
+
+def public_assessments() -> list[dict]:
+    return [public_assessment(a) for a in assessments()]
+
+
 # ── auth (C9) ────────────────────────────────────────────────────────────────
 ADMIN_KEY = os.getenv("EVIDENCE_ADMIN_KEY", "")
 
@@ -95,10 +133,10 @@ def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
     """The register. Shows every counterparty with its verdict, score and coverage."""
-    rows = assessments()
+    rows = public_assessments()
     order = {
-        "REJECTED": 0, "PENDING_VERIFICATION": 1, "INDETERMINATE": 2,
-        "HIGH_RISK": 3, "ENHANCED_DUE_DILIGENCE": 4, "MODERATE_RISK": 5, "LOW_RISK": 6,
+        "SUSPENDED": 0, "REJECTED": 1, "PENDING_VERIFICATION": 2, "INDETERMINATE": 3,
+        "HIGH_RISK": 4, "ENHANCED_DUE_DILIGENCE": 5, "MODERATE_RISK": 6, "LOW_RISK": 7,
     }
     rows.sort(key=lambda r: (order.get(r["verdict"], 9), r["legal_name"]))
     return templates.TemplateResponse(
@@ -115,7 +153,7 @@ def guide(request: Request):
         request, "guide.html",
         {"meanings": VERDICT_MEANINGS, "dims": ANCHORS["dimensions"],
          "anchor_version": ANCHOR_VERSION, "state": STATE,
-         "disqualifiers": DISQUALIFIERS, "gate": gate_result()},
+         "disqualifiers": DISQUALIFIERS, "gate": gate.result()},
     )
 
 
@@ -125,7 +163,7 @@ def record_page(request: Request, cid: str):
     rec = load_records().get(cid)
     if not rec:
         raise HTTPException(404, "No such counterparty")
-    a = assess(rec, ANCHORS)
+    a = public_assessment(assess(rec, ANCHORS))
     ids = [eid for d in a["dimensions"] for eid in d["sources"]]
     ids += [eid for c in rec.get("disqualifier_candidates", []) for eid in c["sources"]]
     return templates.TemplateResponse(
@@ -182,7 +220,7 @@ def api_list():
     return {
         "anchor_version": ANCHOR_VERSION,
         "publication_suspended": STATE["publication_suspended"],
-        "counterparties": assessments(),
+        "counterparties": public_assessments(),
     }
 
 
@@ -192,7 +230,7 @@ def api_one(cid: str):
     rec = load_records().get(cid)
     if not rec:
         raise HTTPException(404, "No such counterparty")
-    return assess(rec, ANCHORS)
+    return public_assessment(assess(rec, ANCHORS))
 
 
 @app.get("/api/coverage")
@@ -223,7 +261,8 @@ def api_coverage():
 @app.get("/api/gate")
 def api_gate():
     """The regression gate: locked expectations within tolerance. The first thing a reviewer runs."""
-    return {"gate": gate_result(), "anchors": GOLDEN, "anchor_version": ANCHOR_VERSION}
+    return {"gate": gate.result(), "anchors": gate.GOLDEN,
+            "anchor_version": ANCHOR_VERSION}
 
 
 @app.post("/api/attest/{cid}/{dimension}", dependencies=[Depends(require_admin)])
@@ -280,7 +319,7 @@ def admin_specs():
     """The run inputs plus which provider and model are actually live."""
     return {"specs": runner.SPECS, "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
             "live_available": llm.available(), "provider": llm.provider(),
-            "model": llm.DEFAULT_MODEL}
+            "model": llm.DEFAULT_MODEL, "gate": gate.status()}
 
 
 @app.get("/api/admin/jobs")
@@ -298,7 +337,48 @@ def admin_create_job(payload: dict):
         job = runner.create_job(spec_id, actor)
     except KeyError:
         raise HTTPException(404, f"No such specification: {spec_id}")
+    except gate.RubricDrift as e:
+        # Fail closed: no run starts under a rubric nobody baselined.
+        raise HTTPException(409, str(e))
     return job
+
+
+@app.post("/api/admin/counterparties/{cid}/disqualifiers",
+          dependencies=[Depends(require_admin)])
+def admin_add_disqualifier(cid: str, payload: dict):
+    """C7 + C2 at the write path: a finding is admitted only with an official source.
+
+    This is the only route that can make an assessment adverse, so it is where the tier
+    rule has to live. A finding citing commentary is refused (422) with the cited classes
+    named. One citing an official record but no verifier is admitted, and the record then
+    renders PENDING_VERIFICATION. With a named verifier and a timestamp, it is enforceable.
+    """
+    rec = store.get(cid)
+    if not rec:
+        raise HTTPException(404, "No such counterparty")
+    payload = payload or {}
+    sources = [s for s in (payload.get("sources") or []) if isinstance(s, str)]
+    evidence = {eid: store.evidence(eid) for eid in sources}
+    candidate = {
+        "class": (payload.get("class") or "").strip(),
+        "basis": (payload.get("basis") or "").strip(),
+        "sources": sources,
+        "verified_by": payload.get("verified_by") or None,
+        "verified_at": payload.get("verified_at") or None,
+    }
+    problems = disqualifiers.validate_candidate(candidate, evidence)
+    if problems:
+        raise HTTPException(422, "; ".join(problems))
+    updated = store.set_disqualifiers(
+        cid, [*(rec.get("disqualifier_candidates") or []), candidate]
+    )
+    a = assess(updated, ANCHORS)
+    return {
+        "counterparty": cid,
+        "verdict": a["verdict"],
+        "applied_rule": a["applied_rule"],
+        "disqualifiers": a["disqualifiers"],
+    }
 
 
 @app.post("/api/admin/entities", dependencies=[Depends(require_admin)])
@@ -337,34 +417,6 @@ def admin_reset():
     return {"status": "reset", "counterparties": len(store.all_records())}
 
 
-def gate_result() -> dict:
-    """C3 — the regression gate. Two locked expectations, plus or minus 0.3."""
-    recs = load_records()
-    rows, passed = [], True
-    for cid, (expected, tol) in GOLDEN.items():
-        a = assess(recs[cid], ANCHORS)
-        ok = a["overall_score"] is not None and abs(a["overall_score"] - expected) <= tol
-        passed = passed and ok
-        rows.append(
-            {
-                "counterparty": cid,
-                "legal_name": a["legal_name"],
-                "expected": expected,
-                "tolerance": tol,
-                "actual": a["overall_score"],
-                "verdict": a["verdict"],
-                "passed": ok,
-            }
-        )
-    return {
-        "passed": passed,
-        "checked_at": "2026-11-30T16:00:00Z",
-        "anchors": rows,
-        "note": "A pipeline change must reproduce both anchors inside tolerance before a "
-                "scale run is permitted.",
-    }
-
-
 def controls_context() -> dict:
     """The control set, with the invariant each control enforces."""
     rows = assessments()
@@ -374,7 +426,7 @@ def controls_context() -> dict:
         1 for r in rows for f in r["flags"] if f.get("confidence") == "high"
     )
     return {
-        "gate": gate_result(),
+        "gate": gate.result(),
         "coverage": cov,
         "state": STATE,
         "anchor_version": ANCHOR_VERSION,

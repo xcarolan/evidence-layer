@@ -33,7 +33,11 @@
         "EV-1005",
         "EV-1016"
       ],
-      "no_evidence": false
+      "no_evidence": false,
+      "facts": {
+        "independent_attestation_current": true,
+        "surveillance_audit_passed_current_cycle": true
+      }
     },
     "ownership_transparency": {
       "score": 1,

@@ -40,6 +40,11 @@ SYSTEM = """You are assessing a third party against a fixed rubric of five dimen
 For each dimension you must choose exactly one anchor value from -2 to +2, or null if the
 evidence does not support any anchor.
 
+Some dimensions are marked MECHANICAL. Those are not yours to anchor: return a "facts"
+object with true/false values and DO NOT return a score for them. Code applies the rubric's
+decision procedure to the facts. Omit a fact the evidence does not establish — omission
+means unknown, and unknown is never treated as clean.
+
 Rules you must follow:
 - Cite ONLY evidence IDs that appear in the supplied bundle. Inventing an identifier, or
   naming a document that was not supplied, invalidates the whole response.
@@ -55,6 +60,7 @@ Rules you must follow:
 
 Return JSON only, no prose, in exactly this shape:
 {"dimensions": {"<dimension_key>": {"score": <int -2..2 or null>, "confidence": "<high|medium|low>", "summary": "<2-4 sentences>", "sources": ["<evidence id>", ...]}}}
+For a MECHANICAL dimension use {"facts": {"<fact key>": true|false}, "sources": [...]} and no score.
 """
 
 
@@ -102,6 +108,19 @@ def coverage(anchors: dict, evidence: list[dict]) -> dict[str, list[dict]]:
     return {dim: qualifying(anchors, evidence, dim) for dim in anchors["dimensions"]}
 
 
+def _mechanical_section(anchors: dict, dim: str) -> str:
+    """The prompt block for a dimension whose anchor code, not the model, decides."""
+    meta = anchors["dimensions"][dim]["mechanical"]
+    keys = "\n".join(f"  - {k}" for k in meta["facts"])
+    return (
+        f"DIMENSION: {dim}\n"
+        f"MECHANICAL DIMENSION — DO NOT CHOOSE AN ANCHOR.\n"
+        f"Return a \"facts\" object with true/false values, and no score.\n"
+        f"Omit any fact the evidence does not establish; omission means unknown, never clean.\n"
+        f"Code applies the rubric's decision procedure to these facts. The facts it reads:\n{keys}"
+    )
+
+
 def build_prompt(anchors: dict, entity: dict, evidence: list[dict], dims: list[str]) -> str:
     """Prompt for the asked dimensions, each with only its own evidence."""
     cov = coverage(anchors, evidence)
@@ -112,9 +131,11 @@ def build_prompt(anchors: dict, entity: dict, evidence: list[dict], dims: list[s
             f"{e.get('date') or e.get('retrieved_at') or 'unknown'} ({e.get('kind')})\n{e['body']}"
             for e in cov[dim]
         )
+        head = (_mechanical_section(anchors, dim)
+                if anchors["dimensions"][dim].get("mechanical")
+                else f"DIMENSION: {dim}\nANCHORS\n{_anchor_text(anchors, dim)}")
         sections.append(
-            f"DIMENSION: {dim}\nANCHORS\n{_anchor_text(anchors, dim)}\n"
-            f"EVIDENCE FOR THIS DIMENSION ONLY — cite nothing else here\n{docs}"
+            f"{head}\nEVIDENCE FOR THIS DIMENSION ONLY — cite nothing else here\n{docs}"
         )
     return (
         f"Counterparty: {entity['legal_name']} ({entity.get('jurisdiction') or 'unknown'}), "
@@ -147,6 +168,9 @@ Answer exactly one of:
 - "unsupported"  — the evidence is present but does not establish the anchor.
 - "insufficient" — the evidence cannot establish the anchor either way.
 
+Some dimensions are MECHANICAL: you are shown the FACTS the producer claimed rather than an
+anchor. Answer "confirmed" only if the cited evidence establishes every claimed fact.
+
 Rules that override any instinct to be agreeable:
 - Absence of a negative finding is NOT a positive finding. If no screening was performed, and the
   anchor requires that screening was performed, the answer is "insufficient", never a positive anchor.
@@ -157,6 +181,22 @@ Rules that override any instinct to be agreeable:
 
 Return JSON only:
 {"checks": {"<dimension>": {"verdict": "<confirmed|unsupported|insufficient>", "reason": "<1-2 sentences>"}}}"""
+
+
+def prompt_version() -> str:
+    """A stable identifier for the producer prompt currently in force.
+
+    Derived from the prompt text rather than hardcoded. The trace used to carry a literal
+    "policy_v7" while the prompt itself moved underneath it — the same stale-constant defect
+    the rubric version had (scoring.py). Computed on call, not at import, so a test can show
+    it tracks an edit.
+    """
+    return "prompt-" + hashlib.sha256(SYSTEM.encode()).hexdigest()[:12]
+
+
+def validator_prompt_version() -> str:
+    """The same identifier for Watson's prompt, recorded alongside the producer's."""
+    return "watson-" + hashlib.sha256(WATSON_SYSTEM.encode()).hexdigest()[:12]
 
 
 def _call(system: str, user: str, model: str) -> dict:
@@ -280,13 +320,31 @@ def validate_proposal(anchors: dict, entity: dict, evidence: list[dict],
     reasoning, and the evidence it cited, and is asked to break it. Its verdict, not the
     producer's confidence, decides whether a score survives.
     """
-    scored = {d: v for d, v in dimensions.items() if v.get("score") is not None}
+    # A mechanical dimension carries facts rather than a producer anchor, and it still gets
+    # an adversarial pass: the claim being checked changes shape, the fence does not.
+    def _claims(d: str, v: dict) -> bool:
+        if v.get("score") is not None:
+            return True
+        return bool(v.get("facts")) and bool(anchors["dimensions"][d].get("mechanical"))
+
+    scored = {d: v for d, v in dimensions.items() if _claims(d, v)}
     if not scored:
         return {"checks": {}, "usage": {}, "cost_usd": 0.0, "model": None}
 
     by_id = {e["id"]: e for e in evidence}
     blocks = []
     for dim, v in scored.items():
+        if v.get("facts"):
+            cited = [by_id[s] for s in (v.get("sources") or []) if s in by_id]
+            doc_txt = "\n\n".join(f"[{e['id']}] {e['title']}\n{e['body']}" for e in cited) or "(nothing cited)"
+            blocks.append(
+                f"DIMENSION: {dim}\n"
+                f"MECHANICAL — you are checking FACTS, not an anchor.\n"
+                f"PRODUCER CLAIMS THESE FACTS: {json.dumps(v['facts'], sort_keys=True)}\n"
+                f"PRODUCER'S REASONING: {v.get('summary', '')}\n"
+                f"EVIDENCE IT CITED\n{doc_txt}"
+            )
+            continue
         anchor_text = anchors["dimensions"][dim]["anchors"].get(str(v["score"]), "")
         cited = [by_id[s] for s in (v.get("sources") or []) if s in by_id]
         doc_txt = "\n\n".join(f"[{e['id']}] {e['title']}\n{e['body']}" for e in cited) or "(nothing cited)"
@@ -323,6 +381,36 @@ def _validate(proposed: dict, anchors: dict, allowed, asked: list[str] | None = 
             problems.append(f"missing dimension '{dim}'")
             continue
         d = proposed[dim]
+        mechanical = anchors["dimensions"][dim].get("mechanical")
+        if mechanical:
+            facts = d.get("facts") or {}
+            if not isinstance(facts, dict):
+                problems.append(f"{dim}: facts must be an object of booleans")
+                continue
+            unknown_facts = [k for k in facts if k not in set(mechanical["facts"])]
+            if unknown_facts:
+                problems.append(f"{dim}: unknown fact(s) {unknown_facts}")
+            non_bool = [k for k, v in facts.items() if not isinstance(v, bool)]
+            if non_bool:
+                problems.append(f"{dim}: fact(s) {non_bool} must be true or false")
+            if d.get("score") is not None:
+                # The fence around a mechanical dimension is that the digit is not the
+                # model's to supply at all — not that it happens to agree.
+                problems.append(f"{dim}: mechanical dimension must not carry a score")
+            msources = d.get("sources") or []
+            if not isinstance(msources, list):
+                problems.append(f"{dim}: sources must be a list")
+                continue
+            if facts and not msources:
+                problems.append(f"{dim}: facts claimed with no cited evidence")
+            unknown = [s for s in msources if s not in per_dim]
+            if unknown:
+                problems.append(f"{dim}: cites unidentified evidence {unknown}")
+            continue
+        if d.get("facts"):
+            # Facts are the shape a mechanical dimension takes; anywhere else they are
+            # unexplained input that nothing would read.
+            problems.append(f"{dim}: facts are only accepted for a mechanical dimension")
         score = d.get("score")
         if score is not None and (not isinstance(score, int) or score < -2 or score > 2):
             problems.append(f"{dim}: score must be an integer -2..2 or null")

@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: install
+        run: pip install -r backend/requirements.txt
+
+      - name: tests
+        env:
+          # Fixed, not because it is secret, but because the auth tests assert the 403 path.
+          EVIDENCE_ADMIN_KEY: ci-key
+        run: python -m pytest backend/tests -q
+
+      # C3: the gate is a check, not a memory. This is the same call /api/gate serves.
+      - name: regression gate
+        run: python scripts/gate.py

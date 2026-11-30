@@ -13,6 +13,15 @@
 <div class="notice {{ 'ok' if gate.passed else 'bad' }}">
   <strong>{{ 'PASS' if gate.passed else 'FAIL' }}</strong> — two locked anchors, tolerance ±0.3, checked
   <span class="mono">{{ gate.checked_at }}</span>. A pipeline change must reproduce both before a scale run.
+  {% if gate.drift %}
+    <div class="faint" style="margin-top:8px">
+      <strong>Rubric drift:</strong> {{ gate.drift|join(', ') }} — the rubric on disk is not the one the anchors were
+      established against, so no run may start until it is re-baselined deliberately.
+    </div>
+  {% endif %}
+  <div class="faint mono" style="margin-top:8px;font-size:11.5px">
+    rubric {{ gate.config.rubric_sha[:16] }} · {{ gate.config.prompt_version }} · {{ gate.config.validator_prompt_version }}
+  </div>
 </div>
 <table>
   <thead><tr><th>Anchor</th><th>Expected</th><th class="num">Actual</th><th class="num">Drift</th><th>Verdict</th><th>Result</th></tr></thead>
@@ -68,8 +77,9 @@
         <td>Requires a verifier to exist and act</td></tr>
     <tr><td><strong>C3</strong> Regression anchors</td>
         <td>Score drift from unrelated changes</td>
-        <td>Two locked records, ±0.3, gate recorded per change</td>
-        <td>Two anchors do not cover ten dimensions</td></tr>
+        <td>Two locked records, ±0.3, re-run on every CI run; a rubric whose hash is not the
+            baseline refuses to start a run (409)</td>
+        <td>Two anchors do not cover ten fields; the fingerprint catches an edited rubric, not a bad anchor</td></tr>
     <tr><td><strong>C4</strong> Structural validator</td>
         <td>Self-contradiction: a summary that argues the opposite of its score</td>
         <td>Named pattern scan, typed flags with confidence and field path</td>
@@ -84,8 +94,11 @@
         <td>A source can be weak; tiering is separate</td></tr>
     <tr><td><strong>C7</strong> Source tiers</td>
         <td>Low-authority evidence carrying a high-authority claim</td>
-        <td>Explicit hierarchy; disqualifier-class findings require an official record</td>
-        <td>Tier assigned at ingestion</td></tr>
+        <td><span class="mono">disqualifiers.validate_candidate</span> at the only write path that can
+            create a finding: a class requiring an official record is refused (422) without one</td>
+        <td>The admissible classes per category live in <span class="mono">data/disqualifier_rules.json</span>;
+            a category with no admissible class cannot be written at all — as
+            <span class="mono">predicate_offence</span> could not, until a class was added</td></tr>
     <tr><td><strong>C8</strong> Corrections log</td>
         <td>Silent methodology drift</td>
         <td>Dated entries, versioned records, audit row in the same transaction</td>
@@ -101,10 +114,10 @@
             <span class="chip PENDING_VERIFICATION">suspended</span>
             <div class="faint mono" style="font-size:11.5px;margin-top:4px">{{ state.suspended_reason }} · {{ state.suspended_at }}</div>
           {% else %}
-            armed, not engaged
+            armed, not engaged — engaging it withholds every served verdict, score and finding
           {% endif %}
         </td>
-        <td>Persisted to a JSON file in this demo; the reference deployment versions it in Postgres</td></tr>
+        <td>Operator-level, not per-record; it does not retract copies already exported</td></tr>
     <tr><td><strong>C11</strong> Run traceability</td>
         <td>An unexplainable figure</td>
         <td>Every record carries run id, trace id, model, prompt version and cost</td>

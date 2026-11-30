@@ -5,7 +5,7 @@ It covers authentication, error codes and worked examples. It does **not** expla
 pipeline is shaped as it is — `ARCHITECTURE.md` does — and it does not define the payload
 shapes in full; `DATA_MODEL.md` does.
 
-Two surfaces: HTML pages for a human, JSON for a program. Eight pages, thirteen API routes.
+Two surfaces: HTML pages for a human, JSON for a program. Eight pages, fourteen API routes.
 
 Authentication: routes marked **admin** require `X-Admin-Key` equal to `EVIDENCE_ADMIN_KEY`.
 If that variable is unset the route returns **503** rather than treating a missing key as a
@@ -40,22 +40,33 @@ match. A wrong or missing key returns **403**.
 | GET | `/api/admin/jobs` | — | `{jobs: [...]}` newest first |
 | POST | `/api/admin/jobs` | admin | create a job: `{spec_id, mode?}` |
 | POST | `/api/admin/entities` | admin | create a counterparty: `{entity, documents?, research?}` |
+| POST | `/api/admin/counterparties/{cid}/disqualifiers` | admin | write a finding: `{class, basis, sources, verified_by?, verified_at?}` — 422 without an official record |
 | POST | `/api/admin/jobs/{job_id}/step` | admin | advance one stage: `{job, event, done}` |
 | POST | `/api/admin/reset` | admin | return the demo to its seeded state |
 
 ## The gate
 
-`GET /api/gate` is the regression check a reviewer can run first. Two locked expectations
-with a tolerance of ±0.3:
+`GET /api/gate` is the regression check a reviewer can run first, and `scripts/gate.py` runs
+the same function in CI. Two conditions must both hold: two locked expectations reproduce inside
+±0.3, and the rubric on disk carries the hash recorded in `data/gate_baseline.json`.
 
 ```json
 {
-  "anchor_version": "anchor-v1.5",
-  "checks": [
-    {"id": "CP-0001", "expected": 9.79, "actual": 9.79, "tolerance": 0.3, "ok": true},
-    {"id": "CP-0002", "expected": 7.50, "actual": 7.50, "tolerance": 0.3, "ok": true}
-  ],
-  "ok": true
+  "gate": {
+    "passed": true,
+    "checked_at": "2026-11-30T21:14:05+00:00",
+    "anchors": [
+      {"counterparty": "CP-0001", "expected": 9.79, "actual": 9.79, "tolerance": 0.3, "passed": true},
+      {"counterparty": "CP-0002", "expected": 7.5, "actual": 7.5, "tolerance": 0.3, "passed": true}
+    ],
+    "config": {
+      "rubric_sha": "e167070905a1ac0a…", "anchor_version": "anchor-v1.6",
+      "prompt_version": "prompt-…", "validator_prompt_version": "watson-…", "model": "…"
+    },
+    "drift": []
+  },
+  "anchors": {"CP-0001": [9.79, 0.3], "CP-0002": [7.5, 0.3]},
+  "anchor_version": "anchor-v1.6"
 }
 ```
 
@@ -89,6 +100,29 @@ curl -s -X POST $BASE/api/admin/jobs \
 curl -s -X POST $BASE/api/admin/jobs/JOB-1a2b3c4d/step -H "X-Admin-Key: $KEY"
 ```
 
+## Writing a finding (C7 + C2)
+
+This is the only path that can make an assessment adverse, so it is where the source-tier rule
+lives. A `sanctioned_entity` finding must cite an official screening or register document — a
+news article is refused with **422** naming the classes it saw. An admissible finding is stored
+with its verifier fields, and the verdict follows from them:
+
+```bash
+# refused: EV-1009 is adverse media, not an official sanctions record
+curl -s -X POST $BASE/api/admin/counterparties/CP-0001/disqualifiers \
+  -H "X-Admin-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"class":"sanctioned_entity","basis":"reads as sanctioned","sources":["EV-1009"]}'
+# → 422 {"detail": "class 'sanctioned_entity' requires an official record (...)"}
+
+# admitted, unverified → the record renders PENDING_VERIFICATION, never REJECTED
+curl -s -X POST $BASE/api/admin/counterparties/CP-0001/disqualifiers \
+  -H "X-Admin-Key: $KEY" -H 'Content-Type: application/json' \
+  -d '{"class":"sanctioned_entity","basis":"Match confirmed by date and address.",
+                         "sources":["EV-1010"]}'
+
+# admitted and verified → enforceable (REJECTED); verified_at is required with a name
+```
+
 The document `title` may carry its evidence class after a pipe: `Title | evidence-class`.
 That class is what the rubric checks coverage against. A document left `unclassified`
 satisfies no dimension.
@@ -99,9 +133,18 @@ satisfies no dimension.
 |---|---|
 | 403 | missing or invalid `X-Admin-Key` |
 | 404 | unknown spec, job or counterparty |
-| 422 | rejected input — no legal name, no documents and no `research`, or a property error |
+| 409 | the rubric does not match the recorded baseline — re-baseline before running |
+| 422 | rejected input — no legal name, no documents and no `research`, a finding without an official record, or a property error |
 | 503 | `EVIDENCE_ADMIN_KEY` not configured on the server |
 
 A **failed job** is not an HTTP error. `step` returns 200 with
 `{"job": {"status": "failed"}, "event": {"ok": false, "detail": "..."}, "done": true}` —
 the failure is in the record, where a reviewer can see it.
+
+## While publication is suspended
+
+`POST /api/suspend {"suspended": true, "reason": "..."}` withholds served output. Every
+counterparty comes back with `verdict: "SUSPENDED"`, `overall_score: null`, and empty
+`dimensions`, `flags` and `disqualifiers`; the record page and the register show the withholding
+notice instead. `/api/coverage`, `/controls` and `/api/gate` keep reporting real figures — the
+pipeline keeps running behind the switch, which is the point of having one.

@@ -18,8 +18,11 @@ COPY data /app/data
 COPY backend /app/backend
 COPY frontend /app/frontend
 
-# Mutating routes (attestation, kill switch) require this. Override at run time.
-ENV EVIDENCE_ADMIN_KEY=dev-key-change-me
+# Mutating routes require EVIDENCE_ADMIN_KEY, and there is deliberately NO default:
+# an image that ships a known key has no authentication. Until it is set the app serves
+# reads and returns 503 on every admin route. Provide it at run time:
+#   docker run --rm -p 8080:8080 -e EVIDENCE_ADMIN_KEY=... evidence-layer
+ENV EVIDENCE_ADMIN_KEY=""
 
 EXPOSE 8080
 

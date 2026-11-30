@@ -17,17 +17,26 @@ sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("EVIDENCE_ADMIN_KEY", "test-key")
 
 from app import llm, runner, store  # noqa: E402
-from app.scoring import load_anchors  # noqa: E402
+from app.scoring import assess, load_anchors  # noqa: E402
 
 ANCHORS = load_anchors(ROOT / "data" / "anchors.json")
 ALLOWED = {"EV-1001", "EV-1002"}
 
 
+def mechanical(dim: str) -> dict | None:
+    return ANCHORS["dimensions"][dim].get("mechanical")
+
+
 def good(score=1, sources=("EV-1001",)):
-    return {"dimensions": {
-        dim: {"score": score, "confidence": "medium", "summary": "ok", "sources": list(sources)}
-        for dim in ANCHORS["dimensions"]
-    }}
+    dims = {}
+    for dim in ANCHORS["dimensions"]:
+        if mechanical(dim):
+            dims[dim] = {"facts": {"independent_attestation_current": True},
+                         "confidence": "medium", "summary": "ok", "sources": list(sources)}
+        else:
+            dims[dim] = {"score": score, "confidence": "medium", "summary": "ok",
+                         "sources": list(sources)}
+    return {"dimensions": dims}
 
 
 def test_a_proposal_citing_unknown_evidence_is_refused():
@@ -39,9 +48,39 @@ def test_a_proposal_citing_unknown_evidence_is_refused():
 
 def test_a_score_with_no_source_is_refused():
     bad = good()
-    bad["dimensions"]["data_protection"]["sources"] = []
+    bad["dimensions"]["financial_stability"]["sources"] = []
     problems = llm._validate(bad["dimensions"], ANCHORS, ALLOWED)
     assert any("cites no evidence" in p for p in problems)
+
+
+def test_a_mechanical_dimension_may_not_carry_a_score():
+    """The fence is that the digit is not the model's to supply at all."""
+    bad = good()
+    bad["dimensions"]["data_protection"]["score"] = 2
+    problems = llm._validate(bad["dimensions"], ANCHORS, ALLOWED)
+    assert any("must not carry a score" in p for p in problems)
+
+
+def test_a_mechanical_dimension_must_cite_evidence_for_its_facts():
+    bad = good()
+    bad["dimensions"]["data_protection"]["sources"] = []
+    problems = llm._validate(bad["dimensions"], ANCHORS, ALLOWED)
+    assert any("facts claimed with no cited evidence" in p for p in problems)
+
+
+def test_an_unknown_fact_name_is_refused():
+    bad = good()
+    bad["dimensions"]["data_protection"]["facts"] = {"vibes": True}
+    problems = llm._validate(bad["dimensions"], ANCHORS, ALLOWED)
+    assert any("unknown fact" in p for p in problems)
+
+
+def test_the_prompt_asks_a_mechanical_dimension_for_facts_not_an_anchor():
+    docs = [{"id": "EV-1", "title": "SOC 2", "issuer": "i", "date": "2026-01-01",
+             "kind": "attestation", "body": "SOC 2 Type II."}]
+    prompt = llm.build_prompt(ANCHORS, {"legal_name": "T"}, docs, ["data_protection"])
+    assert "DO NOT CHOOSE AN ANCHOR" in prompt
+    assert "independent_attestation_current" in prompt
 
 
 def test_a_missing_dimension_is_refused():
@@ -114,8 +153,15 @@ def _bundle():
 
 
 def _proposal(ids, score=1):
-    return {"dimensions": {dim: {"score": score, "confidence": "medium", "summary": "ok",
-                                 "sources": [eid]} for dim, eid in ids.items()}}
+    dims = {}
+    for dim, eid in ids.items():
+        if mechanical(dim):
+            dims[dim] = {"facts": {"independent_attestation_current": True},
+                         "confidence": "medium", "summary": "ok", "sources": [eid]}
+        else:
+            dims[dim] = {"score": score, "confidence": "medium", "summary": "ok",
+                         "sources": [eid]}
+    return {"dimensions": dims}
 
 
 def test_propose_repairs_one_bad_response(monkeypatch):
@@ -215,6 +261,61 @@ def test_watson_confirmations_survive(monkeypatch):
     assert job["validation"]["downgraded"] == []
 
 
+def _live_run(monkeypatch, checks):
+    """Drive a live job end to end with the model boundary stubbed at the same seams."""
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
+
+    def fake_propose(anchors, entity, evidence, dims=None):
+        out = {}
+        for d in dims:
+            if anchors["dimensions"][d].get("mechanical"):
+                out[d] = {"facts": {"independent_attestation_current": True,
+                                    "surveillance_audit_passed_current_cycle": True},
+                          "confidence": "high", "summary": "attested", "sources": ["EV-1"]}
+            else:
+                out[d] = {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
+        return {"dimensions": out, "attempts": 1, "model": "producer", "prompt_hash": "h",
+                "usage": {}, "cost_usd": 0.01, "evidence_ids": ["EV-1"]}
+
+    monkeypatch.setattr(llm, "propose", fake_propose)
+    monkeypatch.setattr(llm, "validate_proposal", lambda anchors, entity, evidence, dims:
+                        {"checks": checks, "usage": {}, "cost_usd": 0.01, "model": "watson"})
+    spec = runner.create_spec({"legal_name": "T"},
+                              [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    job = runner.create_job(spec["id"], mode="live")
+    for _ in range(8):
+        if runner.step(job["id"])["done"]:
+            break
+    return job, spec, assess(store.get(job["record_id"]), ANCHORS)
+
+
+def test_a_live_run_scores_a_mechanical_dimension_from_facts(monkeypatch):
+    """The whole claim end to end: the model supplies facts, code publishes the anchor."""
+    checks = {d: {"verdict": "confirmed", "reason": "ok"} for d in ANCHORS["dimensions"]}
+    job, spec, a = _live_run(monkeypatch, checks)
+    dim = next(d for d in a["dimensions"] if d["dimension"] == "data_protection")
+    assert dim["score"] == 2
+    assert "rule=mechanical" in dim["applied_rule"]
+    assert dim["mechanical"]["why"] == "attested_and_audited"
+    assert a["overall_score"] is not None
+
+
+def test_watson_can_refuse_a_facts_claim_and_the_dimension_is_then_unscored(monkeypatch):
+    checks = {d: {"verdict": "confirmed", "reason": "ok"} for d in ANCHORS["dimensions"]}
+    checks["data_protection"] = {"verdict": "insufficient",
+                                 "reason": "no attestation in the bundle"}
+    job, spec, a = _live_run(monkeypatch, checks)
+    dim = next(d for d in a["dimensions"] if d["dimension"] == "data_protection")
+    assert dim["score"] is None
+    # The refusal is recorded where a reviewer looks: the summary names Watson, and the
+    # claimed facts survive only as audit provenance.
+    assert dim["summary"].startswith("[Watson: insufficient]")
+    stored = store.get(job["record_id"])["dimensions"]["data_protection"]
+    assert stored["facts"] == {} and stored["producer_facts"]["independent_attestation_current"] is True
+
+
 def test_a_validator_that_cannot_run_fails_the_job(monkeypatch):
     """Silently passing an unvalidated proposal is the worst possible outcome."""
     monkeypatch.setattr(llm, "available", lambda: True)
@@ -256,7 +357,8 @@ def test_propose_is_never_asked_about_an_unqualified_dimension(monkeypatch):
     def fake_call(system, user, model):
         seen["prompt"] = user
         return {"data": {"dimensions": {"data_protection": {
-            "score": 1, "confidence": "medium", "summary": "ok", "sources": ["EV-1"]}}},
+            "facts": {"independent_attestation_current": True},
+            "confidence": "medium", "summary": "ok", "sources": ["EV-1"]}}},
             "usage": {}, "raw_model": "m", "cost_usd": 0.0}
 
     monkeypatch.setattr(llm, "_call", fake_call)

@@ -19,9 +19,18 @@
   </div>
 </div>
 
+{% if a.suspended %}
+<div class="notice bad" style="margin-top:24px">
+  <strong>Publication suspended.</strong> The operator has withdrawn this assessment's output: no verdict, score,
+  dimension detail, finding or narrative is served. The stored record and the pipeline are untouched — this is a
+  publication switch, not a deletion.
+</div>
+{% endif %}
+
+{% if not a.suspended %}
 <div class="panel" style="margin-top:24px">
   <div class="kv"><span class="k">Verdict rule</span><span class="v"><span class="rule-text">{{ a.applied_rule }}</span></span></div>
-  <div class="kv"><span class="k">Weight assessed</span><span class="v">{{ a.assessed_weight }} / {{ a.total_weight }} ({{ '%.0f'|format(a.coverage * 100) }}%)</span></div>
+  <div class="kv"><span class="k">Weight assessed</span><span class="v">{{ a.assessed_weight }} / {{ a.total_weight }} ({{ '%.0f'|format(a.coverage * 100) if a.coverage is not none else '—' }}%)</span></div>
   <div class="kv"><span class="k">Review state</span><span class="v"><span class="chip {{ a.review_state }}">{{ a.review_state }}</span></span></div>
   <div class="kv"><span class="k">Dimensions human-reviewed</span><span class="v">{{ a.reviewed_dimensions|length }} / {{ a.dimensions|length }}</span></div>
 </div>
@@ -139,12 +148,16 @@
   </tbody>
 </table>
 
+{% endif %}
+
 <h2>Run provenance</h2>
 <div class="panel">
   <div class="kv"><span class="k">Run</span><span class="v">{{ rec.trace.run_id }}</span></div>
   <div class="kv"><span class="k">Trace</span><span class="v">{{ rec.trace.trace_id }}</span></div>
   <div class="kv"><span class="k">Model</span><span class="v">{{ rec.trace.model }}</span></div>
   <div class="kv"><span class="k">Prompt version</span><span class="v">{{ rec.trace.prompt_version }}</span></div>
+  <div class="kv"><span class="k">Validator prompt</span><span class="v">{{ rec.trace.validator_prompt_version or '—' }}</span></div>
+  <div class="kv"><span class="k">Rubric fingerprint</span><span class="v mono">{{ (rec.trace.rubric_sha or '—')[:16] }}</span></div>
   <div class="kv"><span class="k">Cost</span><span class="v">${{ '%.4f'|format(rec.trace.cost_usd) }}</span></div>
   <div class="kv"><span class="k">Started</span><span class="v">{{ rec.trace.started_at }}</span></div>
 </div>

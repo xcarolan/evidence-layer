@@ -19,13 +19,14 @@ cd evidence-layer
 ```
 
 Then open <http://127.0.0.1:8080>. `run.sh` creates a virtualenv, installs four dependencies, and starts the
-server. If the port is busy: `PORT=8081 ./run.sh`.
+server. If the port is busy: `PORT=8081 ./run.sh`. It generates and prints an admin key for that run — there is no
+default, because a default key is the same as no authentication.
 
 **In a container:**
 
 ```bash
 docker build -t evidence-layer .
-docker run --rm -p 8080:8080 evidence-layer
+docker run --rm -p 8080:8080 -e EVIDENCE_ADMIN_KEY="$(openssl rand -hex 16)" evidence-layer
 ```
 
 Stop either with Ctrl-C. The fixtures stay read-only and reproducible; runtime state (console-added
@@ -76,21 +77,21 @@ the only difference is a human name and a timestamp.
 
 | # | Control | Enforced by |
 |---|---|---|
-| C1 | Deterministic scoring | Code computes the number from anchor values; every figure carries an `applied_rule` |
+| C1 | Deterministic scoring | Code computes the number from anchor values; every figure carries an `applied_rule`. One dimension is anchored by a facts procedure in code, not by the model |
 | C2 | Fail-closed human gate | A disqualifier needs a named verifier; without one the verdict is `PENDING_VERIFICATION`, never `REJECTED` |
-| C3 | Regression anchors | Two locked records, ±0.3 tolerance, gate checked per change |
+| C3 | Regression anchors | Two locked records, ±0.3; `scripts/gate.py` runs in CI, and a run refuses to start when the rubric hash is not the recorded baseline |
 | C4 | Structural validator | Named-pattern scan emitting typed flags — temperature 0 + fixed seed, reproducible best-effort |
 | C5 | Review ledger | Field-level attestation with reviewer and timestamp, reported honestly (60% here) |
 | C6 | Evidence sufficiency | A dimension with no source is refused a number, not scored zero |
-| C7 | Source tiers | Disqualifier-class findings require an official record |
+| C7 | Source tiers | Enforced at the only write path that can create a finding: a class requiring an official record is refused (422) without one |
 | C8 | Corrections log | Dated, attributed, versioned rather than overwritten |
 | C9 | Per-route authorisation | Mutating routes need `X-Admin-Key`; an unconfigured server returns 503, not "allow" |
-| C10 | Kill switch | Publication suspended without touching stored data, with the decision recorded |
-| C11 | Run traceability | Every record carries run id, trace id, model, prompt version and cost |
+| C10 | Kill switch | Served output withheld — verdict, score, dimensions, findings — without touching stored data, with the decision recorded |
+| C11 | Run traceability | Every record carries run id, trace id, model, cost, a prompt version derived from the prompt text, and the rubric fingerprint |
 
 ---
 
-## Two design decisions worth arguing about
+## Three design decisions worth arguing about
 
 **There is no flag-based publishing gate, deliberately.** The obvious gate — *do not publish while an open
 high-confidence flag exists* — was rejected after measurement: two consecutive audits of the same record with
@@ -102,6 +103,12 @@ convenient. Flags are a **triage signal**; the attestation is the published evid
 **INDETERMINATE publishes no number.** Below 60% weighted coverage the record carries a verdict and a reason but
 no score. A partial figure that depends on which two dimensions happened to have evidence is not a weaker
 number, it is a different claim.
+
+**One dimension is not the model's to score.** `data_protection` is anchored by a decision procedure in code over
+affirmative facts (`scoring.data_protection_v1`): the model supplies `independent_attestation_current`,
+`breach_disclosed`, and so on; the anchor is arithmetic. A recorded anchor that disagrees is kept as
+`recorded_anchor` for the audit trail and never published. The other four dimensions are still model anchors — that
+is the honest state of the migration, and it is what the system this descends from did for two of its five.
 
 ---
 
@@ -119,18 +126,20 @@ something a reviewer can read.
 ## Layout
 
 ```
-data/                     anchors, disqualifier classes, failure register, run specs
+data/                     anchors, disqualifier rules, gate baseline, failure register, specs
   counterparties/         10 synthetic records
   evidence/               26 synthetic source documents
 backend/
-  app/scoring.py          deterministic scorer — the piece that must be right
+  app/scoring.py          deterministic scorer, mechanical procedures — the piece that must be right
   app/store.py            record store — fixtures in memory, runtime delta persisted as JSON
   app/runner.py           run engine: six stages, one call at a time
   app/llm.py              provider transport, citation fence, Watson prompt
+  app/disqualifiers.py    C7: the source-tier rule at the finding write path
+  app/gate.py             the rubric fingerprint a run may start under
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
-  app/main.py             FastAPI: 8 pages, 13 API routes
-  tests/                  99 tests
+  app/main.py             FastAPI: 8 pages, 14 API routes
+  tests/                  128 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
@@ -139,7 +148,9 @@ docs/
   API.md                  every route, with examples
   DATA_MODEL.md           anchors, specs, evidence, records, jobs
 scripts/
+  gate.py                 run the regression gate; exits non-zero on failure (CI calls this)
   measure_repro.py        re-runs the F10 reproducibility measurement (spends money, not a test)
+.github/workflows/ci.yml  tests on 3.10 and 3.12, then the gate
 ```
 
 Six stages, in this order: **research → propose → validate → compute → review → publish**.
@@ -192,10 +203,12 @@ of a named entity without human sign-off.
 cd backend && ../.venv/bin/python -m pytest tests/ -q
 ```
 
-The suite covers the scorer (anchor arithmetic, evidence refusal, verdict precedence, coverage floor) and the
-HTTP layer (auth on mutations, the fail-closed gate as served, the gate result, the coverage ledger). The
-golden-anchor test is the same gate the running app reports on `/controls` — if a change moves CP-0001 or
-CP-0002 outside ±0.3, both the test and the page fail.
+The suite covers the scorer (anchor arithmetic, evidence refusal, verdict precedence, coverage floor, the
+mechanical procedure and its refusal cases), the finding write path (C7 on the corpus and through the API), and
+the HTTP layer (auth on mutations, the fail-closed gate as served, the gate result, the withholding switch, the
+coverage ledger). The golden-anchor test is the same gate the running app reports on `/controls` and
+`scripts/gate.py` runs in CI — if a change moves CP-0001 or CP-0002 outside ±0.3, the test, the page and the build
+all fail.
 
 One measurement the suite deliberately cannot make: whether the live validator reproduces itself.
 `scripts/measure_repro.py` runs Watson three times on identical input and compares the verdict signature —
@@ -214,3 +227,7 @@ not a test.
 - Guaranteed validator reproducibility. The validator is pinned — temperature 0 and a fixed seed — and re-measured
   3/3 identical on identical input, but a provider can still route to a different backend, so determinism is
   best-effort, not contractual, and flags stay triage-only.
+- A mechanical anchor for every dimension. One of five (`data_protection`) is computed from facts; the other four
+  are still model anchors, which is the part of the claim that remains an aspiration rather than a property.
+- A gate on *prompt* drift. The rubric fingerprint blocks a run; a prompt edit is recorded per record
+  (`prompt_version`) but does not block, because prompts change constantly during development.

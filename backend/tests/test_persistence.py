@@ -86,6 +86,32 @@ def test_a_corrupt_runtime_file_is_ignored(monkeypatch, tmp_path):
     assert len(store.all_records()) == 10  # fixtures still load
 
 
+def test_a_disqualifier_overlay_survives_restart(monkeypatch, tmp_path):
+    _seed(monkeypatch, tmp_path)
+    finding = {"class": "sanctioned_entity", "basis": "b", "sources": ["EV-1010"],
+               "verified_by": None, "verified_at": None}
+    store.set_disqualifiers("CP-0001", [finding])
+    assert "CP-0001" in json.loads((tmp_path / "runtime.json").read_text())["disqualifiers"]
+    store.load()
+    store._load_runtime()
+    assert store.get("CP-0001")["disqualifier_candidates"] == [finding]
+
+
+def test_the_overlay_never_writes_to_the_fixture(monkeypatch, tmp_path):
+    _seed(monkeypatch, tmp_path)
+    path = ROOT / "data" / "counterparties" / "CP-0001.json"
+    before = path.read_text()
+    store.set_disqualifiers("CP-0001", [{"class": "sanctioned_entity"}])
+    assert path.read_text() == before
+
+
+def test_reset_clears_the_disqualifier_overlay(monkeypatch, tmp_path):
+    _seed(monkeypatch, tmp_path)
+    store.set_disqualifiers("CP-0001", [{"class": "sanctioned_entity"}])
+    store.reset()
+    assert store.get("CP-0001")["disqualifier_candidates"] == []
+
+
 def test_kill_switch_state_survives_restart(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "STATE_FILE", tmp_path / "state.json")
     saved = dict(main.STATE)

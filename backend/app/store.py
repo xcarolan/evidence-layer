@@ -23,6 +23,9 @@ RUNTIME_FILE = Path(os.getenv("EVIDENCE_PERSIST_DIR", str(DATA))) / "runtime.jso
 _records: dict[str, dict] = {}
 _evidence: dict[str, dict] = {}
 _corrections: list[dict] = []
+# Findings added through the admin path, keyed by record id. Held outside _records so a
+# fixture file is never mutated: the overlay is part of the runtime snapshot instead.
+_dq_overlay: dict[str, list[dict]] = {}
 _fixture_record_ids: set[str] = set()
 _fixture_evidence_ids: set[str] = set()
 
@@ -58,6 +61,8 @@ def _load_runtime() -> None:
     for eid, doc in (snap.get("evidence") or {}).items():
         _evidence[eid] = doc
     _corrections[:] = snap.get("corrections") or []
+    _dq_overlay.clear()
+    _dq_overlay.update(snap.get("disqualifiers") or {})
 
 
 def persist() -> None:
@@ -66,6 +71,7 @@ def persist() -> None:
         "records": {k: v for k, v in _records.items() if k not in _fixture_record_ids},
         "evidence": {k: v for k, v in _evidence.items() if k not in _fixture_evidence_ids},
         "corrections": list(_corrections),
+        "disqualifiers": {k: v for k, v in _dq_overlay.items()},
     }
     RUNTIME_FILE.write_text(json.dumps(snap, indent=2, ensure_ascii=False) + "\n")
 
@@ -76,10 +82,20 @@ def _clear_runtime() -> None:
 
 
 def all_records() -> dict[str, dict]:
-    """Every counterparty record, keyed by id. Seeds on first call."""
+    """Every counterparty record, keyed by id. Seeds on first call.
+
+    Records carrying an operator-added finding are returned as a shallow copy, so callers
+    never see the fixture object itself mutated.
+    """
     if not _records:
         load()
-    return _records
+    if not _dq_overlay:
+        return _records
+    return {
+        cid: ({**rec, "disqualifier_candidates": _dq_overlay[cid]}
+              if cid in _dq_overlay else rec)
+        for cid, rec in _records.items()
+    }
 
 
 def get(cid: str) -> dict | None:
@@ -111,15 +127,31 @@ def add_evidence(doc: dict) -> dict:
 
 def add(record: dict) -> dict:
     """Add a record produced by a run. Replaces any record with the same id."""
-    all_records()[record["id"]] = record
+    all_records()  # ensure the seed ran
+    _records[record["id"]] = record
     persist()
     return record
+
+
+def set_disqualifiers(cid: str, candidates: list[dict]) -> dict | None:
+    """Replace one record's disqualifier list, without touching the fixture on disk.
+
+    The finding lives in the runtime overlay and is re-applied on load, so a restart keeps
+    the operator's work and ``reset()`` drops it. Returns the record as it now reads, or
+    None when the id is unknown.
+    """
+    if get(cid) is None:
+        return None
+    _dq_overlay[cid] = list(candidates)
+    persist()
+    return get(cid)
 
 
 def reset() -> None:
     """Return to the seeded fixtures, drop corrections, and clear the runtime delta."""
     load()
     _corrections.clear()
+    _dq_overlay.clear()
     _clear_runtime()
 
 

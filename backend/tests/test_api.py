@@ -19,8 +19,18 @@ sys.path.insert(0, str(ROOT / "backend"))
 os.environ.setdefault("EVIDENCE_ADMIN_KEY", "test-key")
 
 from app import main as app_module  # noqa: E402
+from app import store  # noqa: E402
+from app.scoring import rubric_fingerprint  # noqa: E402
 
 KEY = "test-key"
+
+
+@pytest.fixture(autouse=True)
+def clean_store():
+    """The disqualifier writer mutates the runtime overlay; no test may inherit that."""
+    store.reset()
+    yield
+    store.reset()
 
 
 @pytest.fixture()
@@ -72,6 +82,102 @@ def test_gate_passes_on_fixtures(client):
     g = client.get("/api/gate").json()["gate"]
     assert g["passed"] is True
     assert len(g["anchors"]) == 2
+
+
+def test_the_gate_reports_the_rubric_it_runs_under(client):
+    g = client.get("/api/gate").json()["gate"]
+    assert g["passed"] is True
+    assert g["config"]["rubric_sha"] == rubric_fingerprint()
+    assert g["config"]["prompt_version"].startswith("prompt-")
+    assert g["drift"] == []
+
+
+def test_a_run_is_refused_when_the_rubric_drifted(client, monkeypatch, tmp_path):
+    """Fail closed: no run starts under a rubric nobody baselined."""
+    from app import gate
+
+    stale = tmp_path / "baseline.json"
+    stale.write_text(json.dumps({"rubric_sha": "0" * 64}))
+    monkeypatch.setattr(gate, "BASELINE_PATH", stale)
+    r = client.post("/api/admin/jobs", json={"spec_id": "SPEC-01"},
+                    headers={"X-Admin-Key": KEY})
+    assert r.status_code == 409
+    assert "rubric" in r.json()["detail"].lower()
+
+
+def test_publication_suspension_withholds_served_output(client):
+    """C10 is an enforcement, not a banner: the payload loses the numbers, not the styling."""
+    assert client.post("/api/suspend",
+                       json={"suspended": True, "reason": "legal review",
+                             "at": "2026-11-30T00:00:00Z"},
+                       headers={"X-Admin-Key": KEY}).status_code == 200
+    try:
+        data = client.get("/api/counterparties").json()
+        assert data["publication_suspended"] is True
+        for c in data["counterparties"]:
+            assert c["verdict"] == "SUSPENDED"
+            assert c["overall_score"] is None
+            assert c["dimensions"] == []
+            assert c["disqualifiers"] == []
+        one = client.get("/api/counterparty/CP-0001").json()
+        assert one["verdict"] == "SUSPENDED" and one["overall_score"] is None
+        # The pipeline and its ledger keep running behind the switch.
+        assert client.get("/api/coverage").json()["fields_total"] == 50
+        assert client.get("/").status_code == 200
+        assert client.get("/c/CP-0001").status_code == 200
+    finally:
+        client.post("/api/suspend", json={"suspended": False}, headers={"X-Admin-Key": KEY})
+    assert client.get("/api/counterparty/CP-0001").json()["verdict"] == "LOW_RISK"
+
+
+def test_a_finding_sourced_to_commentary_is_refused(client):
+    """C7 at the write path: EV-1009 is adverse media, not an official sanctions record."""
+    r = client.post("/api/admin/counterparties/CP-0001/disqualifiers",
+                    json={"class": "sanctioned_entity", "basis": "reads as sanctioned",
+                          "sources": ["EV-1009"]},
+                    headers={"X-Admin-Key": KEY})
+    assert r.status_code == 422
+    assert "official record" in r.json()["detail"]
+    # and nothing entered the ledger
+    assert client.get("/api/counterparty/CP-0001").json()["verdict"] == "LOW_RISK"
+
+
+def test_an_unverified_finding_is_admitted_and_stays_pending(client):
+    r = client.post("/api/admin/counterparties/CP-0001/disqualifiers",
+                    json={"class": "sanctioned_entity",
+                          "basis": "Match confirmed by incorporation date and address.",
+                          "sources": ["EV-1010"]},
+                    headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert r.json()["verdict"] == "PENDING_VERIFICATION"
+    assert client.get("/api/counterparty/CP-0001").json()["verdict"] == "PENDING_VERIFICATION"
+
+
+def test_a_verified_finding_becomes_enforceable(client):
+    r = client.post("/api/admin/counterparties/CP-0001/disqualifiers",
+                    json={"class": "sanctioned_entity",
+                          "basis": "Match confirmed by incorporation date and address.",
+                          "sources": ["EV-1010"],
+                          "verified_by": "s.carolan",
+                          "verified_at": "2026-11-30T12:00:00Z"},
+                    headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert r.json()["verdict"] == "REJECTED"
+    assert "categorical_override" in r.json()["applied_rule"]
+
+
+def test_a_verifier_without_a_timestamp_is_refused(client):
+    r = client.post("/api/admin/counterparties/CP-0001/disqualifiers",
+                    json={"class": "sanctioned_entity", "basis": "b",
+                          "sources": ["EV-1010"], "verified_by": "s.carolan"},
+                    headers={"X-Admin-Key": KEY})
+    assert r.status_code == 422
+    assert "timestamp" in r.json()["detail"]
+
+
+def test_the_disqualifier_write_path_requires_the_admin_key(client):
+    assert client.post("/api/admin/counterparties/CP-0001/disqualifiers",
+                       json={"class": "sanctioned_entity"}).status_code == 403
 
 
 def test_coverage_is_measured_not_claimed(client):

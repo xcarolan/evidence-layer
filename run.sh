@@ -20,7 +20,14 @@ fi
 echo "→ installing dependencies (first run only)"
 python -m pip install -q --disable-pip-version-check -r backend/requirements.txt
 
-export EVIDENCE_ADMIN_KEY="${EVIDENCE_ADMIN_KEY:-dev-key-change-me}"
+# No default key. C9's whole claim is that an unconfigured server refuses mutating
+# routes (503, never "allow"); shipping a well-known default would quietly defeat it.
+# Generate one for this run and print it so local use stays frictionless.
+if [ -z "${EVIDENCE_ADMIN_KEY:-}" ]; then
+  EVIDENCE_ADMIN_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(24))')"
+  echo "→ EVIDENCE_ADMIN_KEY generated for this run: $EVIDENCE_ADMIN_KEY"
+fi
+export EVIDENCE_ADMIN_KEY
 PORT="${PORT:-8080}"
 
 # Fail with something readable if the port is taken — uvicorn's errno dump is not

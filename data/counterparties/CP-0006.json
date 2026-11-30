@@ -33,7 +33,12 @@
         "EV-1015",
         "EV-1025"
       ],
-      "no_evidence": false
+      "no_evidence": false,
+      "facts": {
+        "breach_disclosed": true,
+        "remediation_complete": true,
+        "open_high_severity_findings": true
+      }
     },
     "ownership_transparency": {
       "score": 1,

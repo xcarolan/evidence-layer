@@ -16,9 +16,15 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import store
+from . import gate, store
 from . import llm, researcher
-from .scoring import ANCHOR_VERSION, assess, load_anchors
+from .scoring import (
+    ANCHOR_VERSION,
+    MECHANICAL_PROCEDURES,
+    assess,
+    load_anchors,
+    rubric_fingerprint,
+)
 
 BASE = Path(__file__).resolve().parents[2]
 ANCHORS = load_anchors(BASE / "data" / "anchors.json")
@@ -56,6 +62,9 @@ def create_job(spec_id: str, actor: str = "operator", mode: str | None = None) -
     s = spec(spec_id)
     if not s:
         raise KeyError(spec_id)
+    # A run may not start under a rubric nobody baselined. This is the gate, not a
+    # warning: a scoring change has to be an event, not a side effect of editing a file.
+    gate.require_baseline()
     if mode is None:
         # Only a counterparty supplied at runtime goes live. The fixture specs exist to
         # demonstrate replay and must stay replay even when a key is present.
@@ -209,7 +218,13 @@ def step(job_id: str) -> dict:
                     "confidence": d.get("confidence", "low"),
                     "summary": d.get("summary", ""),
                     "sources": d.get("sources") or [],
-                    "no_evidence": d.get("score") is None or not (d.get("sources") or []),
+                    # A mechanical dimension arrives as facts, not a score. Either shape
+                    # counts as a claim; neither counts without a source.
+                    "facts": d.get("facts") or {},
+                    "no_evidence": (
+                        (d.get("score") is None and not d.get("facts"))
+                        or not (d.get("sources") or [])
+                    ),
                 }
                 for dim, d in res["dimensions"].items()
             }
@@ -281,7 +296,13 @@ def step(job_id: str) -> dict:
             downgraded, upheld = [], []
             for dim, verdict in list(checks.items()):
                 v = str((verdict or {}).get("verdict", "")).lower()
-                if dim not in s["dimensions"] or s["dimensions"][dim].get("score") is None:
+                current = s["dimensions"].get(dim)
+                # A mechanical dimension carries facts rather than a producer score, and it
+                # is validated too: the fence is on the claim, not on the shape it takes.
+                if current is None:
+                    continue
+                if current.get("score") is None and not (
+                        current.get("facts") and ANCHORS["dimensions"].get(dim, {}).get("mechanical")):
                     continue
                 if v == "confirmed":
                     upheld.append(dim)
@@ -291,11 +312,17 @@ def step(job_id: str) -> dict:
                 # original anchor is kept in the audit trail, not in the score.
                 s["dimensions"][dim] = {
                     **s["dimensions"][dim],
-                    "producer_score": s["dimensions"][dim].get("score"),
+                    "producer_score": current.get("score"),
+                    "producer_facts": current.get("facts") or {},
                     "score": None,
+                    "facts": {},
                     "validator_verdict": v,
-                    "summary": (f"[Watson: {v}] {verdict.get('reason', '')} "
-                                f"Original anchor {s['dimensions'][dim].get('score')} not upheld."),
+                    "summary": (
+                        f"[Watson: {v}] {verdict.get('reason', '')} "
+                        + (f"Claimed facts {current.get('facts') or {}} not upheld."
+                           if current.get("score") is None
+                           else f"Original anchor {current.get('score')} not upheld.")
+                    ),
                     "no_evidence": True,
                 }
             job["validation"] = {
@@ -356,6 +383,18 @@ def _validate(spec_dict: dict) -> list[dict]:
         if d.get("no_evidence") and d.get("score") is not None:
             flags.append({"type": "evidence_insufficiency", "confidence": "high", "dimension": dim,
                           "rationale": "Marked as having no evidence, yet carries a numeric score."})
+        mechanical = ANCHORS["dimensions"].get(dim, {}).get("mechanical")
+        if mechanical and d.get("score") is not None:
+            computed, _ = MECHANICAL_PROCEDURES[mechanical["procedure"]](d.get("facts") or {})
+            if computed is not None and computed != int(d["score"]):
+                flags.append({
+                    "type": "mechanical_anchor_mismatch", "confidence": "high", "dimension": dim,
+                    # The procedure already won — the published anchor is the computed one.
+                    # The flag exists so a person can see the corpus moved and re-baseline it
+                    # deliberately rather than discovering it in a score.
+                    "rationale": (f"The stated facts compute anchor {computed}; the record carried "
+                                  f"{d['score']}. The computed anchor is what was published."),
+                })
     for c in spec_dict.get("disqualifier_candidates", []):
         if not c.get("verified_by"):
             flags.append({"type": "disqualifier_unverified", "confidence": "high",
@@ -382,7 +421,11 @@ def _to_record(job: dict, s: dict) -> dict:
             "run_id": f"RUN-{job['id']}",
             "trace_id": uuid.uuid4().hex,
             "model": (job.get("proposal") or {}).get("model") or "replay",
-            "prompt_version": "policy_v7",
+            # Derived from the prompt text, never a literal: a hardcoded version string
+            # kept naming a prompt that had moved (the same defect as a stale rubric version).
+            "prompt_version": llm.prompt_version(),
+            "validator_prompt_version": llm.validator_prompt_version(),
+            "rubric_sha": rubric_fingerprint(),
             "cost_usd": round((job.get("proposal") or {}).get("cost_usd") or 0.0, 6),
             "started_at": job["created_at"],
             "mode": job.get("mode", "replay"),
