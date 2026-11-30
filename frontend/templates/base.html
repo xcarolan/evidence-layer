@@ -17,6 +17,7 @@
       <a href="/controls" class="{{ 'on' if active == 'controls' }}">Controls</a>
       <a href="/failure-register" class="{{ 'on' if active == 'failures' }}">Failure register</a>
       <a href="/corrections" class="{{ 'on' if active == 'corrections' }}">Corrections</a>
+      <a href="/admin" class="{{ 'on' if active == 'admin' }}">Console</a>
     </nav>
     {% if state and state.publication_suspended %}
       <span class="suspended" title="{{ state.suspended_reason }}">Publication suspended</span>

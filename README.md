@@ -62,6 +62,7 @@ carry the argument:
 | [`/controls`](http://127.0.0.1:8080/controls) | The regression gate, live coverage figures, and the control set with its known limits |
 | [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, ten controls, two still open |
 | [`/corrections`](http://127.0.0.1:8080/corrections) | A correction that names what was wrong and who changed it |
+| [`/admin`](http://127.0.0.1:8080/admin) | **The operator console.** Pick a spec, run it, and watch six stages execute server-side; the new record appears on the list |
 
 CP-0004 and CP-0005 are the pair worth reading together. Identical category of finding, opposite outcome, and
 the only difference is a human name and a timestamp.
@@ -115,17 +116,23 @@ something a reviewer can read.
 ## Layout
 
 ```
-data/                     anchors, disqualifier classes, failure register
+data/                     anchors, disqualifier classes, failure register, run specs
   counterparties/         10 synthetic records
   evidence/               26 synthetic source documents
 backend/
   app/scoring.py          deterministic scorer — the piece that must be right
-  app/main.py             FastAPI: 7 pages, 8 API routes
-  tests/                  25 tests
+  app/store.py            in-memory record store, seeded from fixtures
+  app/runner.py           run engine: six stages, one call at a time
+  app/main.py             FastAPI: 8 pages, 12 API routes
+  tests/                  37 tests
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
 ```
+
+The console at `/admin` is the operator surface: it takes a specification from `data/specs.json`, walks it
+through research → propose → compute → validate → review → publish one stage per request, and appends the
+resulting record to the store. Running a counterparty mutates state, so those routes require the admin key.
 
 ## Tests
 

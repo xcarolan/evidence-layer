@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+{% set active = 'admin' %}
+{% block title %}Console — Evidence Layer{% endblock %}
+
+{% block content %}
+<h1>Pipeline console</h1>
+<p class="lede">
+  This is the operator surface — the thing that feeds the assessments rather than displaying them. Pick a
+  specification and run it. Each stage executes on the server and returns as it completes, so what you see is
+  the pipeline advancing, not a recorded animation.
+</p>
+
+<div class="notice warn" id="keybox">
+  <strong>Running a counterparty mutates state</strong>, so the console is gated like every other mutation (C9).
+  Paste the admin key to continue. It is kept in this browser tab only.
+  <div style="display:flex;gap:8px;margin-top:10px;max-width:460px">
+    <input id="key" type="password" placeholder="X-Admin-Key" autocomplete="off"
+           style="flex:1;padding:7px 10px;border:1px solid var(--rule);border-radius:4px;font-family:var(--mono);font-size:13px">
+    <button onclick="saveKey()" style="padding:7px 14px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">Save key</button>
+  </div>
+  <div class="faint mono" style="font-size:11.5px;margin-top:8px" id="keystate">no key set</div>
+</div>
+
+<h2>Specifications</h2>
+<table>
+  <thead><tr><th>Spec</th><th>Counterparty</th><th>Jurisdiction</th><th>Sector</th><th></th></tr></thead>
+  <tbody>
+  {% for s in specs %}
+    <tr>
+      <td class="mono">{{ s.id }}</td>
+      <td>{{ s.legal_name }}</td>
+      <td class="mono">{{ s.jurisdiction }}</td>
+      <td class="faint">{{ s.sector }}</td>
+      <td class="num"><button class="run" data-spec="{{ s.id }}" style="padding:5px 12px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">Run →</button></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="faint" style="font-size:12.5px">
+  SPEC-01 should land low or moderate. SPEC-02 carries a disqualifying finding with no verifier — it must come
+  out <span class="chip PENDING_VERIFICATION">pending</span>, never rejected. SPEC-03 has evidence for only one
+  dimension and should publish no number at all.
+</p>
+
+<h2>Run</h2>
+<div class="panel" id="runpanel">
+  <div class="mono faint" id="runhead">no run yet — choose a specification above</div>
+  <div id="log" style="margin-top:12px"></div>
+</div>
+
+<h2>Jobs</h2>
+<table id="jobs">
+  <thead><tr><th>Job</th><th>Counterparty</th><th>Status</th><th>Verdict</th><th class="num">Score</th><th>Record</th></tr></thead>
+  <tbody><tr><td colspan="6" class="faint">no jobs yet</td></tr></tbody>
+</table>
+
+<p class="faint" style="font-size:12.5px;margin-top:16px">
+  <a href="/admin" onclick="resetDemo();return false">Reset the demo to its seeded state</a> — state is in
+  memory, so a restart does the same thing.
+</p>
+
+<script>
+{% raw %}
+const KEY_STORE = 'evidence-layer-key';
+const keyEl = () => document.getElementById('key');
+const stateEl = () => document.getElementById('keystate');
+
+function key() { return sessionStorage.getItem(KEY_STORE) || ''; }
+function saveKey() {
+  sessionStorage.setItem(KEY_STORE, keyEl().value || '');
+  stateEl().textContent = key() ? 'key set (' + key().slice(0,4) + '…)' : 'no key set';
+  keyEl().value = '';
+}
+function headers() {
+  return {'Content-Type': 'application/json', 'X-Admin-Key': key()};
+}
+function log(html) {
+  document.getElementById('log').insertAdjacentHTML('beforeend', html);
+}
+function chip(v) { return '<span class="chip ' + v + '">' + v.replace(/_/g,' ') + '</span>'; }
+
+async function run(specId) {
+  document.getElementById('log').innerHTML = '';
+  document.getElementById('runhead').textContent = 'running ' + specId + ' …';
+  let job;
+  try {
+    const r = await fetch('/api/admin/jobs', {
+      method: 'POST', headers: headers(), body: JSON.stringify({spec_id: specId})
+    });
+    if (r.status === 403) { log('<div class="notice bad">403 — set the admin key above first.</div>'); return; }
+    if (!r.ok) { log('<div class="notice bad">could not create job: ' + r.status + '</div>'); return; }
+    job = await r.json();
+  } catch (e) {
+    log('<div class="notice bad">' + e + '</div>'); return;
+  }
+
+  let done = false;
+  while (!done) {
+    const r = await fetch('/api/admin/jobs/' + job.id + '/step', {method: 'POST', headers: headers()});
+    if (!r.ok) { log('<div class="notice bad">step failed: ' + r.status + '</div>'); break; }
+    const body = await r.json();
+    const ev = body.event;
+    if (ev) {
+      const border = ev.ok ? 'var(--rule)' : 'var(--warn)';
+      log('<div style="border-left:3px solid ' + border + ';padding:8px 0 8px 12px;margin-bottom:8px">'
+        + '<div class="mono faint" style="font-size:11px">' + ev.stage.toUpperCase() + '</div>'
+        + '<div>' + ev.label + '</div>'
+        + '<div class="faint" style="font-size:13px">' + ev.detail + '</div></div>');
+    }
+    done = body.done;
+    if (!done) await new Promise(res => setTimeout(res, 320));
+    if (done && body.job) {
+      const j = body.job;
+      document.getElementById('runhead').innerHTML =
+        j.legal_name + ' → published as <a href="/c/' + j.record_id + '">' + j.record_id + '</a> ' + chip(j.verdict);
+    }
+  }
+  refresh();
+}
+
+async function refresh() {
+  const r = await fetch('/api/admin/jobs');
+  const {jobs} = await r.json();
+  const tb = document.querySelector('#jobs tbody');
+  if (!jobs.length) { tb.innerHTML = '<tr><td colspan="6" class="faint">no jobs yet</td></tr>'; return; }
+  tb.innerHTML = jobs.map(j => '<tr>'
+    + '<td class="mono">' + j.id + '</td>'
+    + '<td>' + j.legal_name + '</td>'
+    + '<td class="mono faint">' + j.status + '</td>'
+    + '<td>' + (j.verdict ? chip(j.verdict) : '—') + '</td>'
+    + '<td class="num">' + (j.score === null || j.score === undefined ? '—' : j.score.toFixed(2)) + '</td>'
+    + '<td>' + (j.record_id ? '<a href="/c/' + j.record_id + '">' + j.record_id + '</a>' : '—') + '</td>'
+    + '</tr>').join('');
+}
+
+async function resetDemo() {
+  const r = await fetch('/api/admin/reset', {method: 'POST', headers: headers()});
+  if (r.status === 403) { alert('Set the admin key first.'); return; }
+  document.getElementById('log').innerHTML = '';
+  document.getElementById('runhead').textContent = 'demo reset to seeded state';
+  refresh();
+}
+
+document.querySelectorAll('button.run').forEach(b => {
+  b.addEventListener('click', () => run(b.dataset.spec));
+});
+if (key()) stateEl().textContent = 'key set (' + key().slice(0,4) + '…)';
+refresh();
+{% endraw %}
+</script>
+{% endblock %}

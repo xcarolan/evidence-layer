@@ -1,0 +1,118 @@
+[
+  {
+    "id": "SPEC-01",
+    "legal_name": "Brightwater Facilities Ltd",
+    "jurisdiction": "GB",
+    "registration": "SYN-GB-8820147",
+    "sector": "Facilities management",
+    "tier": "T2_STANDARD",
+    "dimensions": {
+      "financial_stability": {
+        "score": 1, "confidence": "high",
+        "summary": "Unqualified FY2025 opinion with no going-concern emphasis and nine months of cash runway. Leverage not disclosed.",
+        "sources": ["EV-1023", "EV-1019"], "no_evidence": false
+      },
+      "sanctions_adverse_media": {
+        "score": 1, "confidence": "high",
+        "summary": "Screened against consolidated lists with no unresolved matches. No independent programme assessment supplied.",
+        "sources": ["EV-1003"], "no_evidence": false
+      },
+      "data_protection": {
+        "score": 1, "confidence": "medium",
+        "summary": "Attestation current, covering the relevant controls. One medium finding closed before report issue.",
+        "sources": ["EV-1016"], "no_evidence": false
+      },
+      "ownership_transparency": {
+        "score": 1, "confidence": "medium",
+        "summary": "Single controlling party declared and verified against the register in January 2026.",
+        "sources": ["EV-1020"], "no_evidence": false
+      },
+      "operational_resilience": {
+        "score": null, "confidence": "low",
+        "summary": "No continuity or resilience evidence was returned for this entity.",
+        "sources": [], "no_evidence": true
+      }
+    },
+    "disqualifier_candidates": []
+  },
+  {
+    "id": "SPEC-02",
+    "legal_name": "Kestrel Bonding SA",
+    "jurisdiction": "LU",
+    "registration": "SYN-LU-4417702",
+    "sector": "Trade finance",
+    "tier": "T1_MATERIAL",
+    "dimensions": {
+      "financial_stability": {
+        "score": 1, "confidence": "medium",
+        "summary": "Unqualified opinion supplied; leverage and covenant headroom not disclosed.",
+        "sources": ["EV-1017"], "no_evidence": false
+      },
+      "sanctions_adverse_media": {
+        "score": 1, "confidence": "medium",
+        "summary": "Screened with no true matches; four false positives dismissed with documented rationale.",
+        "sources": ["EV-1003"], "no_evidence": false
+      },
+      "data_protection": {
+        "score": 1, "confidence": "medium",
+        "summary": "Processing activities mapped and a lawful basis documented for each, with one retention gap.",
+        "sources": ["EV-1014"], "no_evidence": false
+      },
+      "ownership_transparency": {
+        "score": -2, "confidence": "high",
+        "summary": "Ownership runs through four tiers across MT, CY and a BVI company. No natural person is disclosed at any register in the chain, and the structure was established to prevent identification of the ultimate owner.",
+        "sources": ["EV-1011", "EV-1012", "EV-1013"], "no_evidence": false
+      },
+      "operational_resilience": {
+        "score": 0, "confidence": "low",
+        "summary": "Nothing documented.",
+        "sources": [], "no_evidence": true
+      }
+    },
+    "disqualifier_candidates": [
+      {
+        "class": "shell_ownership",
+        "basis": "Four-tier cross-jurisdiction structure with no natural person disclosed at any register in the chain.",
+        "sources": ["EV-1011", "EV-1013"],
+        "verified_by": null,
+        "verified_at": null
+      }
+    ]
+  },
+  {
+    "id": "SPEC-03",
+    "legal_name": "Orinoco Data Trust",
+    "jurisdiction": "IE",
+    "registration": "SYN-IE-2290561",
+    "sector": "Records management",
+    "tier": "T3_LOW",
+    "dimensions": {
+      "financial_stability": {
+        "score": 1, "confidence": "low",
+        "summary": "Management accounts indicate positive operating cash flow; no audited statements were returned.",
+        "sources": ["EV-1023"], "no_evidence": false
+      },
+      "sanctions_adverse_media": {
+        "score": null, "confidence": "low",
+        "summary": "No screening report was returned for this entity.",
+        "sources": [], "no_evidence": true
+      },
+      "data_protection": {
+        "score": null, "confidence": "low",
+        "summary": "No attestation or test evidence was returned.",
+        "sources": [], "no_evidence": true
+      },
+      "ownership_transparency": {
+        "score": null, "confidence": "low",
+        "summary": "Ownership could not be determined from the available records.",
+        "sources": [], "no_evidence": true
+      },
+      "operational_resilience": {
+        "score": null, "confidence": "low",
+        "summary": "Nothing documented.",
+        "sources": [], "no_evidence": true
+      }
+    },
+    "disqualifier_candidates": []
+  }
+]

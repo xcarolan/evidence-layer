@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from . import runner, store
 from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
@@ -41,15 +42,11 @@ STATE = {
 
 
 def load_records() -> dict:
-    return {
-        p.stem: json.loads(p.read_text())
-        for p in sorted((DATA / "counterparties").glob("*.json"))
-    }
+    return store.all_records()
 
 
 def load_evidence(eid: str) -> dict | None:
-    p = DATA / "evidence" / f"{eid}.json"
-    return json.loads(p.read_text()) if p.exists() else None
+    return store.evidence(eid)
 
 
 def assessments() -> list[dict]:
@@ -135,13 +132,8 @@ def failure_register(request: Request):
 
 @app.get("/corrections", response_class=HTMLResponse)
 def corrections(request: Request):
-    entries = []
-    for rec in load_records().values():
-        for c in rec.get("corrections", []):
-            entries.append({**c, "counterparty": rec["id"], "legal_name": rec["legal_name"]})
-    entries.sort(key=lambda e: e["date"], reverse=True)
     return templates.TemplateResponse(
-        request, "corrections.html", {"entries": entries}
+        request, "corrections.html", {"entries": store.corrections()}
     )
 
 
@@ -229,6 +221,55 @@ def suspend(payload: dict):
         }
     )
     return {"publication_suspended": STATE["publication_suspended"]}
+
+
+# ── operator console ─────────────────────────────────────────────────────────
+# Running a counterparty mutates state, so these routes are gated like every other
+# mutation. The console asks for the key once and keeps it in session storage.
+@app.get("/admin", response_class=HTMLResponse)
+def admin_page(request: Request):
+    return templates.TemplateResponse(
+        request, "admin.html",
+        {"specs": runner.SPECS, "jobs": list(runner.JOBS.values())[::-1],
+         "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
+         "state": STATE, "anchor_version": ANCHOR_VERSION},
+    )
+
+
+@app.get("/api/admin/specs")
+def admin_specs():
+    return {"specs": runner.SPECS, "stages": runner.STAGES, "labels": runner.STAGE_LABELS}
+
+
+@app.get("/api/admin/jobs")
+def admin_jobs():
+    return {"jobs": list(runner.JOBS.values())[::-1]}
+
+
+@app.post("/api/admin/jobs", dependencies=[Depends(require_admin)])
+def admin_create_job(payload: dict):
+    spec_id = (payload or {}).get("spec_id")
+    actor = (payload or {}).get("actor") or "operator"
+    try:
+        job = runner.create_job(spec_id, actor)
+    except KeyError:
+        raise HTTPException(404, f"No such specification: {spec_id}")
+    return job
+
+
+@app.post("/api/admin/jobs/{job_id}/step", dependencies=[Depends(require_admin)])
+def admin_step(job_id: str):
+    try:
+        return runner.step(job_id)
+    except KeyError:
+        raise HTTPException(404, f"No such job: {job_id}")
+
+
+@app.post("/api/admin/reset", dependencies=[Depends(require_admin)])
+def admin_reset():
+    """Return the demo to its seeded state. Also demonstrates that state is in memory."""
+    runner.reset()
+    return {"status": "reset", "counterparties": len(store.all_records())}
 
 
 def gate_result() -> dict:

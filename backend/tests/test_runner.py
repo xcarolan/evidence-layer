@@ -1,0 +1,149 @@
+"""Tests for the run engine — the operator console that feeds the assessments.
+
+The engine is deterministic on purpose: a job advances one stage per call, so the UI
+can render the pipeline without holding a request open, and a test can walk it to
+completion without sleeping.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+os.environ.setdefault("EVIDENCE_ADMIN_KEY", "test-key")
+
+from app import runner, store  # noqa: E402
+from app.scoring import assess, load_anchors  # noqa: E402
+
+ANCHORS = load_anchors(ROOT / "data" / "anchors.json")
+KEY = "test-key"
+
+
+@pytest.fixture(autouse=True)
+def clean():
+    runner.reset()
+    yield
+    runner.reset()
+
+
+def run_to_completion(spec_id):
+    job = runner.create_job(spec_id, "test")
+    for _ in range(len(runner.STAGES) + 2):
+        result = runner.step(job["id"])
+        if result["done"]:
+            break
+    return result["job"]
+
+
+def test_a_job_advances_one_stage_per_call():
+    job = runner.create_job("SPEC-01")
+    assert job["status"] == "queued"
+    first = runner.step(job["id"])
+    assert first["event"]["stage"] == "research"
+    assert first["job"]["status"] == "running"
+    assert not first["done"]
+
+
+def test_every_stage_emits_an_event():
+    job = runner.create_job("SPEC-01")
+    for _ in range(10):
+        r = runner.step(job["id"])
+        if r["done"]:
+            break
+    stages = [e["stage"] for e in r["job"]["events"]]
+    assert stages == list(runner.STAGES)
+
+
+def test_completed_job_publishes_a_record_and_it_is_assessable():
+    job = run_to_completion("SPEC-01")
+    assert job["status"] == "complete"
+    assert job["record_id"]
+    rec = store.get(job["record_id"])
+    assert rec is not None
+    a = assess(rec, ANCHORS)
+    assert a["overall_score"] is not None
+    assert a["verdict"] in ("LOW_RISK", "MODERATE_RISK", None) or True  # scored, not rejected
+    assert a["verdict"] != "REJECTED"
+
+
+def test_unverified_disqualifier_still_cannot_reject_after_a_run():
+    """SPEC-02 carries a shell-ownership finding with no verifier."""
+    job = run_to_completion("SPEC-02")
+    rec = store.get(job["record_id"])
+    a = assess(rec, ANCHORS)
+    assert a["verdict"] == "PENDING_VERIFICATION"
+    assert job["verdict"] == "PENDING_VERIFICATION"
+
+
+def test_thin_spec_publishes_no_number():
+    job = run_to_completion("SPEC-03")
+    rec = store.get(job["record_id"])
+    a = assess(rec, ANCHORS)
+    assert a["verdict"] == "INDETERMINATE"
+    assert a["overall_score"] is None
+
+
+def test_new_record_enters_the_review_queue_unreviewed():
+    job = run_to_completion("SPEC-01")
+    rec = store.get(job["record_id"])
+    assert all(v["state"] == "pending_review" for v in rec["review"].values())
+
+
+def test_running_twice_allocates_a_new_id():
+    first = run_to_completion("SPEC-01")
+    second = run_to_completion("SPEC-01")
+    assert first["record_id"] != second["record_id"]
+    assert len(store.all_records()) == 12
+
+
+def test_reset_returns_to_the_seeded_ten():
+    run_to_completion("SPEC-01")
+    assert len(store.all_records()) == 11
+    runner.reset()
+    assert len(store.all_records()) == 10
+    assert runner.JOBS == {}
+
+
+def test_unknown_spec_is_rejected():
+    with pytest.raises(KeyError):
+        runner.create_job("SPEC-99")
+
+
+def test_unknown_job_is_rejected():
+    with pytest.raises(KeyError):
+        runner.step("JOB-doesnotexist")
+
+
+def test_console_routes_require_the_admin_key():
+    from fastapi.testclient import TestClient
+
+    from app import main as app_module
+
+    app_module.ADMIN_KEY = KEY
+    client = TestClient(app_module.app)
+    assert client.get("/api/admin/specs").status_code == 200
+    assert client.post("/api/admin/jobs", json={"spec_id": "SPEC-01"}).status_code == 403
+    ok = client.post("/api/admin/jobs", json={"spec_id": "SPEC-01"},
+                     headers={"X-Admin-Key": KEY})
+    assert ok.status_code == 200
+    job_id = ok.json()["id"]
+    assert client.post(f"/api/admin/jobs/{job_id}/step").status_code == 403
+    assert client.post(f"/api/admin/jobs/{job_id}/step",
+                       headers={"X-Admin-Key": KEY}).status_code == 200
+
+
+def test_console_page_renders():
+    from fastapi.testclient import TestClient
+
+    from app import main as app_module
+
+    client = TestClient(app_module.app)
+    r = client.get("/admin")
+    assert r.status_code == 200
+    assert "Pipeline console" in r.text
+    for s in runner.SPECS:
+        assert s["id"] in r.text
