@@ -1,5 +1,10 @@
 # Data model
 
+**Purpose.** Every shape the system stores or serves, verbatim from the code, plus what each
+source *adds* to a shape. It covers the rubric, specs, evidence, records, jobs and the enums
+they use. It does **not** cover scoring arithmetic or verdict precedence — those are in
+`ARCHITECTURE.md` §7 — and it is not a migration guide, because there is no database.
+
 Everything is JSON on disk or in memory. No database, no migrations.
 
 ## `data/anchors.json` — the rubric

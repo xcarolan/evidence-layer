@@ -68,12 +68,14 @@ def provider() -> str:
 
 
 def available() -> bool:
+    """True when a provider is configured and its key is present."""
     p = provider()
     return ((p == "openrouter" and bool(os.getenv("OPENROUTER_API_KEY")))
             or (p == "anthropic" and bool(os.getenv("ANTHROPIC_API_KEY"))))
 
 
 class ProposalError(RuntimeError):
+    """Raised when a proposal or a validator call cannot be completed."""
     pass
 
 
@@ -90,10 +92,12 @@ def qualifying(anchors: dict, evidence: list[dict], dim: str) -> list[dict]:
 
 
 def coverage(anchors: dict, evidence: list[dict]) -> dict[str, list[dict]]:
+    """Map each dimension to the documents whose class satisfies it."""
     return {dim: qualifying(anchors, evidence, dim) for dim in anchors["dimensions"]}
 
 
 def build_prompt(anchors: dict, entity: dict, evidence: list[dict], dims: list[str]) -> str:
+    """Prompt for the asked dimensions, each with only its own evidence."""
     cov = coverage(anchors, evidence)
     sections = []
     for dim in dims:

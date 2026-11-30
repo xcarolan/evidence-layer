@@ -70,14 +70,17 @@ Return JSON only: {"<url>": {"class": "<allowed class or unclassified>", "reason
 
 
 def tavily_key() -> str:
+    """The search provider key, or an empty string."""
     return os.getenv("TAVILY_API_KEY") or os.getenv("TAVILY") or ""
 
 
 def available() -> bool:
+    """True when web search can run."""
     return bool(tavily_key())
 
 
 def classes(anchors: dict) -> list[str]:
+    """Evidence classes that can satisfy a dimension."""
     out: set[str] = set()
     for d in anchors["dimensions"].values():
         out.update(d.get("requires") or [])
@@ -90,6 +93,7 @@ IDENTITY_CLASSES = {"registry_extract"}
 
 
 def search_classes(anchors: dict) -> list[str]:
+    """Everything to search, including identity classes nobody scores."""
     return sorted(set(classes(anchors)) | IDENTITY_CLASSES)
 
 

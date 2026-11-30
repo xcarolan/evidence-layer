@@ -281,6 +281,41 @@ def test_no_qualifying_evidence_means_no_model_call(monkeypatch):
     assert res["attempts"] == 0
 
 
+def test_cost_comes_from_the_provider_not_from_a_guess(monkeypatch):
+    """Invariant 8: a record's cost is what the provider charged, summed across both passes."""
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+        "dimensions": {d: {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
+                       for d in dims},
+        "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {},
+        "cost_usd": 0.0123, "evidence_ids": ["EV-1"]})
+    monkeypatch.setattr(llm, "validate_proposal", lambda anchors, entity, evidence, dims:
+                        {"checks": {d: {"verdict": "confirmed", "reason": "ok"} for d in dims},
+                         "usage": {}, "cost_usd": 0.0040, "model": "watson"})
+
+    spec = runner.create_spec({"legal_name": "T"}, [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    job = runner.create_job(spec["id"], mode="live")
+    for _ in range(8):
+        result = runner.step(job["id"])
+        if result["done"]:
+            break
+    rec = store.get(job["record_id"])
+    assert rec["trace"]["cost_usd"] == 0.0163  # proposal + validator, not a guess
+    assert rec["trace"]["mode"] == "live"
+
+
+def test_anchor_version_is_read_from_the_rubric_file():
+    """Invariant 12: the version in applied_rule strings comes from the rubric, not a constant."""
+    import json
+
+    from app import scoring
+
+    rubric = json.loads((ROOT / "data" / "anchors.json").read_text())
+    assert scoring.ANCHOR_VERSION == rubric["version"]
+
+
 def test_a_supplied_counterparty_becomes_a_runnable_spec():
     spec = runner.create_spec(
         {"legal_name": "Example Ltd", "jurisdiction": "IE", "sector": "logistics"},

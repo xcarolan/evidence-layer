@@ -70,10 +70,12 @@ def _tokens(name: str) -> set[str]:
 # ── SEC EDGAR ────────────────────────────────────────────────────────────────────
 
 def edgar_available() -> bool:
+    """EDGAR needs no credentials, so this is always True."""
     return True
 
 
 def tickers() -> list[dict]:
+    """The EDGAR company index, fetched once per process."""
     global _TICKERS
     if _TICKERS is None:
         try:
@@ -247,6 +249,7 @@ def financial_document(name: str) -> tuple[list[dict], str | None]:
 # ── Companies House ──────────────────────────────────────────────────────────────
 
 def ch_key() -> str:
+    """The Companies House API key, or an empty string."""
     return os.getenv("COMPANIES_HOUSE_API_KEY", "")
 
 
@@ -256,10 +259,12 @@ def ch_env() -> str:
 
 
 def ch_base() -> str:
+    """Host for the configured Companies House environment."""
     return CH_BASE_SANDBOX if ch_env() == "sandbox" else CH_BASE_LIVE
 
 
 def ch_available() -> bool:
+    """True when a Companies House key is configured."""
     return bool(ch_key())
 
 
@@ -275,6 +280,7 @@ def _ch_get(path: str, **params):
 
 
 def ch_documents(name: str) -> tuple[list[dict], str | None]:
+    """Register entry, PSC statement and accounts filing for a UK entity."""
     if not ch_available():
         return [], "COMPANIES_HOUSE_API_KEY not configured — UK registry not consulted"
     found = _ch_get(CH_SEARCH, q=name, items_per_page=5)
@@ -335,10 +341,12 @@ def ch_documents(name: str) -> tuple[list[dict], str | None]:
 
 
 def nz_key() -> str:
+    """The NZBN API subscription key, or an empty string."""
     return os.getenv("NZBN_API_KEY", "")
 
 
 def nz_available() -> dict:
+    """Which NZ paths are usable: the API needs a key, the public register does not."""
     return {"api": bool(nz_key()), "public_register": True}
 
 

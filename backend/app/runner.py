@@ -40,6 +40,7 @@ JOBS: dict[str, dict] = {}
 
 # ── specifications ───────────────────────────────────────────────────────────
 def spec(spec_id: str) -> dict | None:
+    """The spec with this id, or None."""
     return next((s for s in SPECS if s["id"] == spec_id), None)
 
 
@@ -51,6 +52,7 @@ def _next_id() -> str:
 
 # ── jobs ─────────────────────────────────────────────────────────────────────
 def create_job(spec_id: str, actor: str = "operator", mode: str | None = None) -> dict:
+    """Queue a job for a spec. Mode defaults to replay for fixture specs."""
     s = spec(spec_id)
     if not s:
         raise KeyError(spec_id)
@@ -391,6 +393,7 @@ def _to_record(job: dict, s: dict) -> dict:
 
 
 def reset() -> None:
+    """Drop jobs and runtime counterparties; return to the seeded fixtures."""
     JOBS.clear()
     store.reset()
     # Drop counterparties added at runtime; the fixture specs stay.

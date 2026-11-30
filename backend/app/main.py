@@ -42,14 +42,17 @@ STATE = {
 
 
 def load_records() -> dict:
+    """Every record, for the register view."""
     return store.all_records()
 
 
 def load_evidence(eid: str) -> dict | None:
+    """Every evidence document."""
     return store.evidence(eid)
 
 
 def assessments() -> list[dict]:
+    """Score every record and return id to assessment."""
     return [assess(r, ANCHORS) for r in load_records().values()]
 
 
@@ -68,6 +71,7 @@ def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
 # ── pages ────────────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request):
+    """The register. Shows every counterparty with its verdict, score and coverage."""
     rows = assessments()
     order = {
         "REJECTED": 0, "PENDING_VERIFICATION": 1, "INDETERMINATE": 2,
@@ -94,6 +98,7 @@ def guide(request: Request):
 
 @app.get("/c/{cid}", response_class=HTMLResponse)
 def record_page(request: Request, cid: str):
+    """One counterparty: dimensions with their anchors and sources, flags, review state, trace."""
     rec = load_records().get(cid)
     if not rec:
         raise HTTPException(404, "No such counterparty")
@@ -111,6 +116,7 @@ def record_page(request: Request, cid: str):
 
 @app.get("/evidence/{eid}", response_class=HTMLResponse)
 def evidence_page(request: Request, eid: str):
+    """One evidence document with the provenance that admits it."""
     doc = load_evidence(eid)
     if not doc:
         raise HTTPException(404, "No such evidence document")
@@ -119,11 +125,13 @@ def evidence_page(request: Request, eid: str):
 
 @app.get("/controls", response_class=HTMLResponse)
 def controls_page(request: Request):
+    """The control set, each paired with the invariant it enforces."""
     return templates.TemplateResponse(request, "controls.html", controls_context())
 
 
 @app.get("/failure-register", response_class=HTMLResponse)
 def failure_register(request: Request):
+    """The ten known failure modes, each with its mitigation and whether it is closed."""
     return templates.TemplateResponse(
         request, "failures.html",
         {"failures": FAILURES, "anchor_version": ANCHOR_VERSION},
@@ -132,6 +140,7 @@ def failure_register(request: Request):
 
 @app.get("/corrections", response_class=HTMLResponse)
 def corrections(request: Request):
+    """Every correction applied, newest first, each naming what changed and who changed it."""
     return templates.TemplateResponse(
         request, "corrections.html", {"entries": store.corrections()}
     )
@@ -140,11 +149,13 @@ def corrections(request: Request):
 # ── api ──────────────────────────────────────────────────────────────────────
 @app.get("/api/anchor-version")
 def api_anchor_version():
+    """The rubric in force. A consumer can check which anchors produced a score."""
     return {"anchor_version": ANCHOR_VERSION}
 
 
 @app.get("/api/counterparties")
 def api_list():
+    """List view of every counterparty: verdict, score, coverage, no dimension detail."""
     return {
         "anchor_version": ANCHOR_VERSION,
         "publication_suspended": STATE["publication_suspended"],
@@ -154,6 +165,7 @@ def api_list():
 
 @app.get("/api/counterparty/{cid}")
 def api_one(cid: str):
+    """One counterparty, scored at request time from its stored dimensions."""
     rec = load_records().get(cid)
     if not rec:
         raise HTTPException(404, "No such counterparty")
@@ -162,6 +174,7 @@ def api_one(cid: str):
 
 @app.get("/api/coverage")
 def api_coverage():
+    """Aggregate coverage across the register — how much of it rests on real evidence."""
     recs = load_records()
     fields_total = fields_reviewed = candidates_attested = 0
     for rec in recs.values():
@@ -186,6 +199,7 @@ def api_coverage():
 
 @app.get("/api/gate")
 def api_gate():
+    """The regression gate: locked expectations within tolerance. The first thing a reviewer runs."""
     return {"gate": gate_result(), "anchors": GOLDEN, "anchor_version": ANCHOR_VERSION}
 
 
@@ -228,6 +242,7 @@ def suspend(payload: dict):
 # mutation. The console asks for the key once and keeps it in session storage.
 @app.get("/admin", response_class=HTMLResponse)
 def admin_page(request: Request):
+    """The operator console. Running a counterparty mutates state, so the routes it calls are admin-gated."""
     return templates.TemplateResponse(
         request, "admin.html",
         {"specs": runner.SPECS, "jobs": list(runner.JOBS.values())[::-1],
@@ -238,6 +253,7 @@ def admin_page(request: Request):
 
 @app.get("/api/admin/specs")
 def admin_specs():
+    """The run inputs plus which provider and model are actually live."""
     return {"specs": runner.SPECS, "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
             "live_available": llm.available(), "provider": llm.provider(),
             "model": llm.DEFAULT_MODEL}
@@ -245,11 +261,13 @@ def admin_specs():
 
 @app.get("/api/admin/jobs")
 def admin_jobs():
+    """Every job, newest first, with its stage events."""
     return {"jobs": list(runner.JOBS.values())[::-1]}
 
 
 @app.post("/api/admin/jobs", dependencies=[Depends(require_admin)])
 def admin_create_job(payload: dict):
+    """Queue a job. Mode defaults to replay unless a runtime spec is being run live."""
     spec_id = (payload or {}).get("spec_id")
     actor = (payload or {}).get("actor") or "operator"
     try:
@@ -281,6 +299,7 @@ def admin_create_entity(payload: dict):
 
 @app.post("/api/admin/jobs/{job_id}/step", dependencies=[Depends(require_admin)])
 def admin_step(job_id: str):
+    """Advance a job by exactly one stage and return the event it produced."""
     try:
         return runner.step(job_id)
     except KeyError:
@@ -323,6 +342,7 @@ def gate_result() -> dict:
 
 
 def controls_context() -> dict:
+    """The control set, with the invariant each control enforces."""
     rows = assessments()
     cov = api_coverage()
     flag_count = sum(len(r["flags"]) for r in rows)

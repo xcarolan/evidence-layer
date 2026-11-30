@@ -55,6 +55,7 @@ VERDICT_MEANINGS = {
 
 
 def load_anchors(path: Path) -> dict:
+    """Load the rubric from disk."""
     return json.loads(Path(path).read_text())
 
 

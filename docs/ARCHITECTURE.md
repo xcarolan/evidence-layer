@@ -1,5 +1,10 @@
 # Architecture
 
+**Purpose.** Answers one question: *how does a finding on a record get to be a number, and
+what stops it?* It covers the pipeline, the two agents, the control boundaries and the
+configuration. It does **not** cover the HTTP surface (see `API.md`) or the stored shapes
+(see `DATA_MODEL.md`), and it is not a tutorial — read `README.md` first.
+
 ## 1. What this system is
 
 A working reference implementation of an **auditable assessment pipeline**. It takes a
@@ -161,20 +166,28 @@ The reproducibility claim applies to the *control layer*, not to retrieval or in
 
 ## 10. Invariants
 
-These are the rules that must never break. Each has a test.
+The rules that must never break. Each names the test that pins it — an invariant with no
+test is a wish, not a guarantee.
 
-1. A model may cite only evidence IDs it was given (`_validate`).
-2. A score with no source is refused; `null` is always permitted.
-3. A dimension with no qualifying evidence is never put to the model.
-4. An anchor Watson does not confirm becomes `null`, never a number.
-5. A validator that cannot run fails the job.
-6. A disqualifier cannot reject without a named human verifier.
-7. Below 60% weighted coverage, no score is published.
-8. `cost_usd` is measured or `null` — never a guess.
-9. Tests never touch the network or spend money (`conftest.py` scrubs provider keys).
-10. Coverage never comes from a model's opinion of what it had.
-11. A page that could not be fetched is not evidence.
-12. The rubric version is read from the rubric file, not hardcoded.
+| # | Invariant | Pinned by |
+|---|---|---|
+| 1 | A model may cite only evidence IDs it was given | `test_a_proposal_citing_unknown_evidence_is_refused` |
+| 2 | A score with no source is refused; `null` is always permitted | `test_a_score_with_no_source_is_refused`, `test_score_without_sources_is_refused` |
+| 3 | A dimension with no qualifying evidence is never put to the model | `test_propose_is_never_asked_about_an_unqualified_dimension`, `test_no_qualifying_evidence_means_no_model_call` |
+| 4 | An anchor Watson does not confirm becomes `null`, never a number | `test_watson_downgrades_an_anchor_it_cannot_confirm` |
+| 5 | A validator that cannot run fails the job | `test_a_validator_that_cannot_run_fails_the_job` |
+| 6 | A disqualifier cannot reject without a named human verifier | `test_unverified_disqualifier_cannot_produce_a_reject`, `test_verified_disqualifier_overrides_a_good_score` |
+| 7 | Below 60% weighted coverage, no score is published | `test_low_coverage_is_indeterminate_not_zero`, `test_indeterminate_publishes_no_number` |
+| 8 | `cost_usd` is measured from the provider, never assumed | `test_cost_comes_from_the_provider_not_from_a_guess` |
+| 9 | Tests never touch the network or spend money | `conftest.py` scrubs provider keys; `test_no_key_means_replay_not_a_failed_call` |
+| 10 | Coverage never comes from a model's opinion of what it had | `test_coverage_is_computed_from_document_class_not_model_opinion` |
+| 11 | A page that could not be fetched is not evidence | `test_an_unreadable_page_is_not_evidence` |
+| 12 | The rubric version is read from the rubric file, not hardcoded | `test_anchor_version_is_read_from_the_rubric_file` |
+
+Two invariants are enforced by construction rather than by a test of their own: that
+`research` never claims retrieval it did not perform (the live branch has no retrieval call
+to skip), and that a stage cannot silently pass (every stage either returns an event or
+fails the job).
 
 ## 11. Extension points
 

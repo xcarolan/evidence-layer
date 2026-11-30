@@ -1,5 +1,10 @@
 # HTTP API
 
+**Purpose.** The surface: every route, what it takes, what it returns, and what it refuses.
+It covers authentication, error codes and worked examples. It does **not** explain why the
+pipeline is shaped as it is — `ARCHITECTURE.md` does — and it does not define the payload
+shapes in full; `DATA_MODEL.md` does.
+
 Two surfaces: HTML pages for a human, JSON for a program. Eight pages, thirteen API routes.
 
 Authentication: routes marked **admin** require `X-Admin-Key` equal to `EVIDENCE_ADMIN_KEY`.
