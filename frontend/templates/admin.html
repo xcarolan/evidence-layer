@@ -24,10 +24,11 @@
 <h2>Add a counterparty</h2>
 <div class="panel">
   <p class="faint" style="font-size:13px;margin:0 0 12px">
-    Supply the documents yourself. The model may only cite what you paste here, so an invented source is
-    rejected before it can reach a record. Separate documents with a line of three dashes; each block's first
-    line is "Title | evidence-class". The class is what the rubric scores against — supply enough documents
-    to cover at least 60% of the weighted dimensions, or the record publishes INDETERMINATE.
+    Paste documents, or tick "research this company" to let Sherlock search the web and registries instead.
+    The model may only cite what you paste here, so an invented source is rejected before it can reach a
+    record. Separate documents with a line of three dashes; each block's first line is "Title | evidence-class"
+    — the class is what the rubric scores against. Either way, supply enough evidence to cover at least 60%
+    of the weighted dimensions, or the record publishes INDETERMINATE.
   </p>
   <div class="grid cols-3" style="margin-bottom:10px">
     <input id="e_name" placeholder="Legal name" style="padding:7px 10px;border:1px solid var(--rule);border-radius:4px">
@@ -42,6 +43,10 @@ Screened against OFAC, UN and EU lists. Zero matches.
 ---
 Ownership register extract | ownership_filing
 Beneficial owners: two natural persons disclosed." style="width:100%;padding:10px;border:1px solid var(--rule);border-radius:4px;font-family:var(--mono);font-size:12.5px"></textarea>
+  <label class="faint" style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:12.5px;cursor:pointer">
+    <input type="checkbox" id="e_research" style="margin:0">
+    Research this company — Sherlock searches the web and registries instead of you pasting documents
+  </label>
   <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
     <button id="addrun" style="padding:7px 16px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer;font-weight:600">Add and run →</button>
     <span class="faint" style="font-size:12.5px" id="modelinfo">checking provider…</span>
@@ -176,14 +181,15 @@ async function resetDemo() {
 async function addAndRun() {
   const name = document.getElementById('e_name').value.trim();
   const raw = document.getElementById('e_docs').value.trim();
+  const research = document.getElementById('e_research').checked;
   if (!name) { alert('Legal name is required.'); return; }
-  if (!raw) { alert('Paste at least one document.'); return; }
+  if (!raw && !research) { alert('Paste documents, or tick "research this company" to let Sherlock find evidence.'); return; }
   if (!key()) { alert('Set the admin key first.'); return; }
 
   const blocks = raw.split(/\n\s*---\s*\n/).map(b => b.trim()).filter(Boolean);
   // First line is "Title | evidence-class". The class is what the rubric checks against,
   // so the operator declares it — the model is never asked to classify its own evidence.
-  const documents = blocks.map(b => {
+  const documents = research ? [] : blocks.map(b => {
     const lines = b.split('\n');
     const head = (lines[0] || 'Document');
     const parts = head.split('|');
@@ -201,7 +207,8 @@ async function addAndRun() {
         jurisdiction: document.getElementById('e_jur').value.trim(),
         sector: document.getElementById('e_sector').value.trim()
       },
-      documents: documents
+      documents: documents,
+      research: research
     })
   });
   if (!r.ok) { alert('Could not add: ' + r.status + ' ' + (await r.text()).slice(0, 200)); return; }
