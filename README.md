@@ -3,16 +3,32 @@
 A reference implementation of an auditable LLM pipeline: deterministic scoring, a fail-closed human gate on
 adverse findings, a measured review ledger, and a failure register with ten real incidents behind ten controls.
 
-It runs on synthetic third-party risk assessments. No model is called, no key is required, and every published
-figure is reproducible from the fixtures in this repository.
+It runs on synthetic third-party risk assessments. No model is called, no API key is required, and every
+published figure is reproducible from the fixtures in this repository.
+
+## Running it
+
+It is a normal web application — something has to execute it. Two ways:
+
+**Locally** (Python 3.10+, nothing else — no database, no keys, no network):
 
 ```bash
-cd backend
-python -m venv ../.venv && ../.venv/bin/pip install -r requirements.txt
-EVIDENCE_ADMIN_KEY=dev-key ../.venv/bin/python -m uvicorn app.main:app --port 8080
+git clone git@github.com:xcarolan/evidence-layer.git
+cd evidence-layer
+./run.sh
 ```
 
-Then open <http://127.0.0.1:8080>.
+Then open <http://127.0.0.1:8080>. `run.sh` creates a virtualenv, installs four dependencies, and starts the
+server. If the port is busy: `PORT=8081 ./run.sh`.
+
+**In a container:**
+
+```bash
+docker build -t evidence-layer .
+docker run --rm -p 8080:8080 evidence-layer
+```
+
+Stop either with Ctrl-C. A restart resets the kill switch, because the demo keeps its state in memory.
 
 ---
 
