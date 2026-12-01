@@ -476,7 +476,10 @@ def nz_documents(name: str) -> tuple[list[dict], str | None]:
 def primary_sources(entity: dict) -> dict:
     """Everything the registries can settle, plus what they could not."""
     name = entity["legal_name"]
-    jurisdiction = (entity.get("jurisdiction") or "").upper()
+    jurisdiction = (entity.get("jurisdiction") or "").strip().upper()
+    # A display placeholder ("—") must not leak into the dispatch and skip every registry.
+    if jurisdiction in ("—", "-", "N/A", "NONE", "UNSPECIFIED"):
+        jurisdiction = ""
     docs, gaps, calls = [], [], []
 
     if jurisdiction and not jurisdiction.startswith(("US", "USA", "UNITED STATES")):

@@ -125,12 +125,19 @@ def latest_records() -> dict[str, dict]:
     with _connect() as conn:
         rows = conn.execute(
             """
-            SELECT DISTINCT ON (record_id) record_id, body
+            SELECT DISTINCT ON (record_id) record_id, body, reason
             FROM record_versions
             ORDER BY record_id, version DESC
             """
         ).fetchall()
-    return {record_id: body for record_id, body in rows}
+    return {record_id: body for record_id, body, reason in rows if reason != "delete"}
+
+
+def record_ids() -> list[str]:
+    """Every id that has ever had a version, deleted records included."""
+    with _connect() as conn:
+        rows = conn.execute("SELECT DISTINCT record_id FROM record_versions").fetchall()
+    return [row[0] for row in rows]
 
 
 def upsert_runtime_evidence(doc: dict) -> None:
@@ -245,6 +252,11 @@ def load_specs() -> list[dict]:
     with _connect() as conn:
         rows = conn.execute("SELECT body FROM specs ORDER BY created_at").fetchall()
     return [row[0] for row in rows]
+
+
+def delete_spec(spec_id: str) -> None:
+    with _connect() as conn:
+        conn.execute("DELETE FROM specs WHERE id = %s", (spec_id,))
 
 
 def clear_jobs_and_specs() -> None:

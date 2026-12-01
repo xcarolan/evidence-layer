@@ -8,8 +8,8 @@ they use. It does **not** cover scoring arithmetic or verdict precedence — tho
 Without `DATABASE_URL`, everything is JSON on disk or in memory. The seeded fixtures under
 `data/` are read-only and reproducible. The runtime delta — records and evidence added from
 the console, plus the corrections log — is persisted to `data/runtime.json`, and the
-kill-switch decision to `data/state.json` (both gitignored). Jobs and specs are in memory
-only and do not survive a restart. Attestations are not persisted.
+kill-switch decision to `data/state.json` (both gitignored). Attestations are persisted in
+`runtime.json` under `review`. Jobs and specs are in memory only and do not survive a restart.
 
 With `DATABASE_URL`, that snapshot is Postgres (`backend/sql/001_init.sql`). A change appends
 a `record_versions` row; the current record is the latest version. Attestations, the kill

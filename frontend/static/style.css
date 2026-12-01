@@ -231,3 +231,16 @@ footer.foot {
   gap: 16px;
   flex-wrap: wrap;
 }
+
+/* Rendered evidence body (markdown-lite) */
+.body { line-height: 1.65; }
+.body h1, .body h2, .body h3, .body h4, .body h5, .body h6 {
+  border: none; margin: 1em 0 0.35em; font-size: 1.02em; font-weight: 600;
+}
+.body h1 { font-size: 1.15em; }
+.body p { margin: 0 0 0.75em; }
+.body ul, .body ol { margin: 0.25em 0 0.75em; padding-left: 1.5em; }
+.body li { margin: 0.2em 0; }
+.body code { font-family: var(--mono); font-size: 0.9em; background: var(--card); padding: 1px 4px; border-radius: 3px; }
+.body a { color: var(--accent); }
+

@@ -32,7 +32,7 @@
   <div class="panel">
     <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Awaiting a reviewer</div>
     <div class="score">{{ rows|selectattr('verdict','equalto','PENDING_VERIFICATION')|list|length }}</div>
-    <div class="faint" style="font-size:12px">flagged, <em>not</em> declined</div>
+    <div class="faint" style="font-size:12px"><a href="/review">flagged, <em>not</em> declined — review →</a></div>
   </div>
   <div class="panel">
     <div class="faint mono" style="font-size:10.5px;letter-spacing:.08em;text-transform:uppercase">Too thin to score</div>
@@ -52,6 +52,7 @@
       <th class="num">Evidenced</th>
       <th>Reviewed by a person</th>
       <th class="num">Warnings</th>
+      <th class="num"></th>
     </tr>
   </thead>
   <tbody>
@@ -67,6 +68,11 @@
       <td class="num">{{ '%.0f'|format(r.coverage * 100) if r.coverage is not none else '—' }}</td>
       <td><span class="chip {{ r.review_state }}">{{ r.review_state }}</span></td>
       <td class="num">{{ r.flags|length }}</td>
+      <td class="num">
+        {% if r.deletable %}
+        <button data-cid="{{ r.counterparty }}" data-name="{{ r.legal_name }}" onclick="deleteCounterparty(this)" title="Delete this counterparty" style="border:1px solid var(--rule);border-radius:4px;background:#fff;color:var(--bad);cursor:pointer;padding:3px 8px">✕</button>
+        {% endif %}
+      </td>
     </tr>
   {% endfor %}
   </tbody>

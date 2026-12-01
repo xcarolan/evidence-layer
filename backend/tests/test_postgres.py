@@ -195,3 +195,63 @@ def test_the_console_asks_for_a_sign_in(client):
     assert "Sign in" in page.text
     assert 'id="email"' in page.text
     assert 'placeholder="X-Admin-Key"' not in page.text
+
+
+def _publish_runtime_record():
+    spec = runner.create_spec(
+        {"legal_name": "Deletable Co", "jurisdiction": "GB"},
+        [{"title": "Doc", "body": "x", "kind": "audited_accounts"}],
+    )
+    job = runner.create_job(spec["id"], "operator", mode="replay")
+    job["stage_index"] = runner.STAGES.index("publish")
+    return spec, runner.step(job["id"])["job"]["record_id"]
+
+
+def test_the_new_mutations_refuse_the_admin_key(client):
+    key = {"X-Admin-Key": "ci-key"}
+    assert client.delete("/api/admin/specs/SPEC-01", headers=key).status_code == 401
+    assert client.delete("/api/admin/counterparties/CP-0001", headers=key).status_code == 401
+    response = client.post(
+        "/api/admin/counterparties/CP-0001/disqualifiers/0/verify",
+        json={"by": "someone"}, headers=key,
+    )
+    assert response.status_code == 401
+
+
+def test_a_deleted_record_stays_deleted_and_keeps_its_id(client):
+    _login(client)
+    _, record_id = _publish_runtime_record()
+    assert client.delete(f"/api/admin/counterparties/{record_id}").status_code == 200
+    store.reload_from_database()
+    assert store.get(record_id) is None
+    _, next_id = _publish_runtime_record()
+    assert next_id != record_id
+
+
+def test_a_deleted_spec_stays_deleted(client):
+    _login(client)
+    spec, _ = _publish_runtime_record()
+    assert client.delete(f"/api/admin/specs/{spec['id']}").status_code == 200
+    runner.load_persisted()
+    assert runner.spec(spec["id"]) is None
+
+
+def test_verifying_a_finding_survives_reload_under_the_operator_name(client):
+    _login(client)
+    added = client.post(
+        "/api/admin/counterparties/CP-0001/disqualifiers",
+        json={"class": "sanctioned_entity", "basis": "Match.", "sources": ["EV-1010"]},
+    )
+    assert added.status_code == 200, added.text
+    index = len(store.get("CP-0001")["disqualifier_candidates"]) - 1
+    url = f"/api/admin/counterparties/CP-0001/disqualifiers/{index}/verify"
+    assert client.post(url, json={"by": "someone-else"}).status_code == 422
+    assert client.post(url, json={}).status_code == 200
+    store.reload_from_database()
+    assert store.get("CP-0001")["disqualifier_candidates"][index]["verified_by"] == "operator"
+
+
+def test_the_pages_do_not_ask_for_a_key(client):
+    page = client.get("/review")
+    assert "const SESSION_AUTH = true" in page.text
+    assert 'id="key"' not in page.text

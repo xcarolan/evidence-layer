@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from contextlib import asynccontextmanager
+from html import escape as _html_escape
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
 from . import db, disqualifiers, gate, llm, operators, runner, store
 from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
@@ -48,6 +51,66 @@ async def lifespan(_app):
 app = FastAPI(title="Evidence Layer", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE / "frontend" / "templates"))
+
+
+def _md_inline(s: str) -> str:
+    """Inline markdown — bold, italic, code, links. Input is HTML-escaped first."""
+    s = _html_escape(s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+    return s
+
+
+def md(text: str) -> str:
+    """Markdown-lite -> HTML for evidence bodies: paragraphs, headers, lists.
+
+    Fixture bodies are plain prose; researched bodies are extracted markdown. Both come
+    out as separated blocks instead of one dense paragraph, without any HTML injection.
+    """
+    if not text:
+        return Markup("")
+    html = []
+    in_ul = in_ol = False
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            if in_ul:
+                html.append("</ul>"); in_ul = False
+            if in_ol:
+                html.append("</ol>"); in_ol = False
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            if in_ul: html.append("</ul>"); in_ul = False
+            if in_ol: html.append("</ol>"); in_ol = False
+            lvl = len(m.group(1))
+            html.append(f"<h{lvl}>{_md_inline(m.group(2))}</h{lvl}>")
+            continue
+        m = re.match(r"^[-*+]\s+(.*)$", line)
+        if m:
+            if in_ol: html.append("</ol>"); in_ol = False
+            if not in_ul: html.append("<ul>"); in_ul = True
+            html.append(f"<li>{_md_inline(m.group(1))}</li>")
+            continue
+        m = re.match(r"^\d+[.)]\s+(.*)$", line)
+        if m:
+            if in_ul: html.append("</ul>"); in_ul = False
+            if not in_ol: html.append("<ol>"); in_ol = True
+            html.append(f"<li>{_md_inline(m.group(1))}</li>")
+            continue
+        if in_ul: html.append("</ul>"); in_ul = False
+        if in_ol: html.append("</ol>"); in_ol = False
+        html.append(f"<p>{_md_inline(line)}</p>")
+    if in_ul: html.append("</ul>")
+    if in_ol: html.append("</ol>")
+    return Markup("".join(html))
+
+
+templates.env.filters["md"] = md
+# Every page that can mutate needs to know whether it sends a key or a session cookie.
+templates.env.globals["db_enabled"] = db.enabled
 
 # C10 — the kill switch. Config, not code: the state is recorded, reversible, and
 # persisted to disk so a restart does not silently re-arm a switch that was thrown.
@@ -187,6 +250,8 @@ def require_operator(request: Request, x_admin_key: str | None = Header(default=
 def index(request: Request):
     """The register. Shows every counterparty with its verdict, score and coverage."""
     rows = public_assessments()
+    for r in rows:
+        r["deletable"] = not store.is_fixture(r["counterparty"])
     order = {
         "SUSPENDED": 0, "REJECTED": 1, "PENDING_VERIFICATION": 2, "INDETERMINATE": 3,
         "HIGH_RISK": 4, "ENHANCED_DUE_DILIGENCE": 5, "MODERATE_RISK": 6, "LOW_RISK": 7,
@@ -223,6 +288,7 @@ def record_page(request: Request, cid: str):
         request, "record.html",
         {
             "rec": rec, "a": a, "state": STATE, "anchor_version": ANCHOR_VERSION,
+            "deletable": not store.is_fixture(cid),
             "evidence": {eid: load_evidence(eid) for eid in ids},
         },
     )
@@ -257,6 +323,15 @@ def corrections(request: Request):
     """Every correction applied, newest first, each naming what changed and who changed it."""
     return templates.TemplateResponse(
         request, "corrections.html", {"entries": store.corrections()}
+    )
+
+
+@app.get("/review", response_class=HTMLResponse)
+def review_page(request: Request):
+    """The human-review queue: every field awaiting attestation and every finding awaiting a verifier."""
+    return templates.TemplateResponse(
+        request, "review.html",
+        {"state": STATE, "anchor_version": ANCHOR_VERSION, "active": "review"},
     )
 
 
@@ -372,14 +447,51 @@ def api_gate():
             "anchor_version": ANCHOR_VERSION}
 
 
+@app.get("/api/review")
+def api_review():
+    """The human-review queue: every record with an unreviewed field or an unverified
+    disqualifier, plus what each needs before it can be signed off."""
+    items = []
+    for rec in load_records().values():
+        a = assess(rec, ANCHORS)
+        reviewed = set(a["reviewed_dimensions"])
+        pending_fields = [
+            {"dimension": dim, "label": meta["label"]}
+            for dim, meta in ANCHORS["dimensions"].items()
+            if dim not in reviewed
+        ]
+        pending_disqualifiers = [
+            {"index": i, "class": c.get("class", ""), "basis": c.get("basis", "")}
+            for i, c in enumerate(a["disqualifiers"] or [])
+            if not c.get("verified_by")
+        ]
+        if pending_fields or pending_disqualifiers:
+            items.append({
+                "counterparty": a["counterparty"],
+                "legal_name": a["legal_name"],
+                "verdict": a["verdict"],
+                "review_state": a["review_state"],
+                "pending_fields": pending_fields,
+                "pending_disqualifiers": pending_disqualifiers,
+            })
+    return {
+        "items": items,
+        "counts": {
+            "records_pending": len(items),
+            "pending_fields": sum(len(i["pending_fields"]) for i in items),
+            "pending_verification": sum(1 for i in items if i["pending_disqualifiers"]),
+        },
+    }
+
+
 @app.post("/api/attest/{cid}/{dimension}")
 def attest(cid: str, dimension: str, payload: dict,
            operator: dict | None = Depends(require_operator)):
     """The human gate. Records a named attestation; refuses an unnamed one.
 
     With Postgres the name is the signed-in operator, and the write appends a
-    record version plus a ledger row. The demo still accepts ``by`` and does
-    not persist, so the fixture stays reproducible.
+    record version plus a ledger row. The demo takes ``by`` and holds the
+    attestation in the runtime overlay, leaving the fixture untouched.
     """
     if dimension not in ANCHORS["dimensions"]:
         raise HTTPException(404, "no such dimension")
@@ -390,17 +502,29 @@ def attest(cid: str, dimension: str, payload: dict,
         )
         if recorded is None:
             raise HTTPException(404, "No such counterparty")
-        return {"status": "recorded", **recorded}
+        a = assess(store.get(cid), ANCHORS)
+        return {
+            "status": "recorded",
+            **recorded,
+            "review_state": a["review_state"],
+            "reviewed_dimensions": a["reviewed_dimensions"],
+        }
     by = (payload or {}).get("by")
     if not by:
         raise HTTPException(422, "an attestation requires a named reviewer")
+    rec = store.attest(cid, dimension, by)
+    if rec is None:
+        raise HTTPException(404, "No such counterparty")
+    a = assess(rec, ANCHORS)
     return {
         "status": "recorded",
         "counterparty": cid,
         "dimension": dimension,
         "by": by,
-        "note": "The reference deployment appends a version and a ledger row. The demo "
-                "does not persist attestations, so the fixture stays reproducible.",
+        "review_state": a["review_state"],
+        "reviewed_dimensions": a["reviewed_dimensions"],
+        "note": "Held in the runtime overlay and dropped by reset(). The reference "
+                "deployment appends a version and a ledger row instead.",
     }
 
 
@@ -516,6 +640,26 @@ def admin_add_disqualifier(cid: str, payload: dict,
     }
 
 
+@app.post("/api/admin/counterparties/{cid}/disqualifiers/{index}/verify")
+def admin_verify_disqualifier(cid: str, index: int, payload: dict,
+                              operator: dict | None = Depends(require_operator)):
+    """C2: a named human confirms a disqualifier candidate, so it can take effect."""
+    by = (payload or {}).get("by")
+    if operator:
+        # A verifier is the person signed in. Another name does not stick.
+        if by and by != operator["name"]:
+            raise HTTPException(422, "the verifier must be the signed-in operator")
+        by = operator["name"]
+    if not by:
+        raise HTTPException(422, "verification requires a named reviewer")
+    rec = store.verify_disqualifier(cid, index, by)
+    if rec is None:
+        raise HTTPException(404, "no such counterparty or disqualifier index")
+    a = assess(rec, ANCHORS)
+    return {"status": "verified", "counterparty": cid,
+            "verdict": a["verdict"], "applied_rule": a["applied_rule"]}
+
+
 @app.post("/api/admin/entities")
 def admin_create_entity(payload: dict, operator: dict | None = Depends(require_operator)):
     """Add a counterparty and its evidence at runtime — the real-company path.
@@ -534,6 +678,22 @@ def admin_create_entity(payload: dict, operator: dict | None = Depends(require_o
     except ValueError as e:
         raise HTTPException(422, str(e))
     return spec
+
+
+@app.delete("/api/admin/specs/{spec_id}")
+def admin_delete_spec(spec_id: str, operator: dict | None = Depends(require_operator)):
+    """Remove a runtime spec from the console. Fixture specs are not deletable."""
+    if not runner.delete_spec(spec_id):
+        raise HTTPException(404, "No such runtime spec (fixtures are not deletable)")
+    return {"status": "deleted", "spec_id": spec_id}
+
+
+@app.delete("/api/admin/counterparties/{cid}")
+def admin_delete_counterparty(cid: str, operator: dict | None = Depends(require_operator)):
+    """Remove a runtime counterparty. Fixtures are not deletable."""
+    if not store.delete(cid, actor=operator["name"] if operator else None):
+        raise HTTPException(404, "No such runtime counterparty (fixtures are not deletable)")
+    return {"status": "deleted", "counterparty": cid}
 
 
 @app.post("/api/admin/jobs/{job_id}/step")

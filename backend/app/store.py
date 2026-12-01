@@ -30,6 +30,9 @@ _corrections: list[dict] = []
 # Findings added through the admin path, keyed by record id. Held outside _records so a
 # fixture file is never mutated: the overlay is part of the runtime snapshot instead.
 _dq_overlay: dict[str, list[dict]] = {}
+# Field-level human attestations, keyed by record id then dimension. Held outside
+# _records so a fixture's ``review`` map is never written back to disk.
+_review_overlay: dict[str, dict] = {}
 _fixture_record_ids: set[str] = set()
 _fixture_evidence_ids: set[str] = set()
 
@@ -67,6 +70,8 @@ def _load_runtime() -> None:
     _corrections[:] = snap.get("corrections") or []
     _dq_overlay.clear()
     _dq_overlay.update(snap.get("disqualifiers") or {})
+    _review_overlay.clear()
+    _review_overlay.update(snap.get("review") or {})
 
 
 def persist() -> None:
@@ -82,6 +87,7 @@ def persist() -> None:
         "evidence": {k: v for k, v in _evidence.items() if k not in _fixture_evidence_ids},
         "corrections": list(_corrections),
         "disqualifiers": {k: v for k, v in _dq_overlay.items()},
+        "review": {k: v for k, v in _review_overlay.items()},
     }
     RUNTIME_FILE.write_text(json.dumps(snap, indent=2, ensure_ascii=False) + "\n")
 
@@ -116,6 +122,7 @@ def reload_from_database() -> None:
     load()
     _corrections.clear()
     _dq_overlay.clear()
+    _review_overlay.clear()
     if db.enabled():
         _seed_fixtures()
         _overlay_postgres()
@@ -126,23 +133,35 @@ def reload_from_database() -> None:
 def all_records() -> dict[str, dict]:
     """Every counterparty record, keyed by id. Seeds on first call.
 
-    Records carrying an operator-added finding are returned as a shallow copy, so callers
-    never see the fixture object itself mutated.
+    Records carrying an operator-added finding or attestation are returned as a shallow
+    copy, so callers never see the fixture object itself mutated.
     """
     if not _records:
         load()
-    if not _dq_overlay:
+    if not _dq_overlay and not _review_overlay:
         return _records
-    return {
-        cid: ({**rec, "disqualifier_candidates": _dq_overlay[cid]}
-              if cid in _dq_overlay else rec)
-        for cid, rec in _records.items()
-    }
+    out = {}
+    for cid, rec in _records.items():
+        rec = dict(rec)
+        if cid in _dq_overlay:
+            rec["disqualifier_candidates"] = _dq_overlay[cid]
+        if cid in _review_overlay:
+            review = dict(rec.get("review", {}))
+            review.update(_review_overlay[cid])
+            rec["review"] = review
+        out[cid] = rec
+    return out
 
 
 def get(cid: str) -> dict | None:
     """One record by id, or None."""
     return all_records().get(cid)
+
+
+def is_fixture(cid: str) -> bool:
+    """True when the id is a seeded fixture (read-only); False for runtime records."""
+    all_records()
+    return cid in _fixture_record_ids
 
 
 def evidence(eid: str) -> dict | None:
@@ -203,11 +222,54 @@ def set_disqualifiers(cid: str, candidates: list[dict], actor: str | None = None
     return get(cid)
 
 
+def delete(cid: str, actor: str | None = None) -> bool:
+    """Remove a runtime record. Fixtures are read-only; only runtime records can be
+    deleted. Returns True when a runtime record was removed.
+
+    The demo also drops the record's evidence. With Postgres, history is append-only:
+    the delete is a new tombstone version, and evidence and ledger rows stay.
+    """
+    all_records()
+    if cid not in _records or cid in _fixture_record_ids:
+        return False
+    if db.enabled():
+        db.append_version(_records[cid], "delete", actor=actor)
+        del _records[cid]
+        _dq_overlay.pop(cid, None)
+        return True
+    rec = _records.pop(cid)
+    for eid in rec.get("document_ids", []):
+        if eid not in _fixture_evidence_ids:
+            _evidence.pop(eid, None)
+    _dq_overlay.pop(cid, None)
+    _review_overlay.pop(cid, None)
+    persist()
+    return True
+
+
+def attest(cid: str, dimension: str, by: str) -> dict | None:
+    """Record a named human attestation on one dimension in the runtime overlay.
+
+    The demo path. The fixture's ``review`` map is untouched; the attestation lives in
+    the runtime snapshot and is dropped by ``reset()``. Returns the record as it now
+    reads, or None.
+    """
+    if get(cid) is None:
+        return None
+    entry = dict(_review_overlay.get(cid, {}))
+    entry[dimension] = {"state": "human_reviewed", "by": by,
+                        "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    _review_overlay[cid] = entry
+    persist()
+    return get(cid)
+
+
 def record_attestation(cid: str, dimension: str, operator_name: str,
                        operator_id: str | None = None, note: str | None = None) -> dict | None:
     """Append a version whose review block names the operator, and a ledger row.
 
-    Returns None when the record does not exist. The fixture file is not written.
+    The Postgres path. Returns None when the record does not exist. The fixture file
+    is not written.
     """
     rec = get(cid)
     if rec is None:
@@ -229,6 +291,24 @@ def record_attestation(cid: str, dimension: str, operator_name: str,
     }
 
 
+def verify_disqualifier(cid: str, index: int, by: str) -> dict | None:
+    """Mark one disqualifier candidate as verified by a named human.
+
+    Writes the whole candidate list through ``set_disqualifiers``, so a fixture file is
+    never mutated and Postgres gets a new version. Returns the record as it now reads,
+    or None when the id/index is unknown.
+    """
+    rec = get(cid)
+    if rec is None:
+        return None
+    cands = list(rec.get("disqualifier_candidates") or [])
+    if not (0 <= index < len(cands)):
+        return None
+    cands[index] = {**cands[index], "verified_by": by,
+                    "verified_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    return set_disqualifiers(cid, cands, actor=by)
+
+
 def reset() -> None:
     """Return to the seeded fixtures, drop corrections, and clear the runtime delta."""
     if db.enabled():
@@ -236,6 +316,7 @@ def reset() -> None:
     load()
     _corrections.clear()
     _dq_overlay.clear()
+    _review_overlay.clear()
     if db.enabled():
         _seed_fixtures()
     else:

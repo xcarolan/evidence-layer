@@ -96,8 +96,23 @@ def bind_registration(spec_dict: dict) -> str | None:
     return None
 
 
+def delete_spec(spec_id: str) -> bool:
+    """Remove a runtime spec. Fixture specs (from specs.json) are not deletable."""
+    s = spec(spec_id)
+    if not s or not s.get("live"):
+        return False
+    SPECS[:] = [x for x in SPECS if x["id"] != spec_id]
+    if db.enabled():
+        db.delete_spec(spec_id)
+    return True
+
+
 def _next_id() -> str:
-    ids = [cid for cid in store.all_records() if cid.startswith("CP-")]
+    known = set(store.all_records())
+    if db.enabled():
+        # A deleted record keeps its history, so its id is never handed out again.
+        known.update(db.record_ids())
+    ids = [cid for cid in known if cid.startswith("CP-")]
     nums = [int(c.split("-")[1]) for c in ids if c.split("-")[1].isdigit()]
     return f"CP-{(max(nums) + 1):04d}" if nums else "CP-0001"
 
@@ -164,7 +179,7 @@ def create_spec(entity: dict, documents: list[dict] | None = None,
     spec_dict = {
         "id": f"SPEC-{uuid.uuid4().hex[:6].upper()}",
         "legal_name": entity["legal_name"].strip(),
-        "jurisdiction": (entity.get("jurisdiction") or "").strip() or "—",
+        "jurisdiction": (entity.get("jurisdiction") or "").strip(),
         "registration": (entity.get("registration") or "").strip() or "—",
         "sector": (entity.get("sector") or "").strip() or "—",
         "tier": entity.get("tier") or "T2_STANDARD",
@@ -236,6 +251,16 @@ def step(job_id: str) -> dict:
 
     if stage == "research":
         cited = sorted({e for d in s["dimensions"].values() for e in d.get("sources", [])})
+        if s.get("research") and job["mode"] != "live":
+            # Research is live-only. In replay mode it is silently dropped today, which
+            # reads as "0 documents"; fail loud instead of pretending nothing was asked.
+            job["status"] = "failed"
+            ev = _event(job, stage,
+                        "research requested but the server is in replay mode — set "
+                        "OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) and TAVILY_API_KEY, "
+                        "then restart", ok=False)
+            _save(job, s)
+            return {"job": job, "event": ev, "done": True}
         if job["mode"] == "live" and s.get("research"):
             if not researcher.available():
                 job["status"] = "failed"
@@ -372,7 +397,8 @@ def step(job_id: str) -> dict:
                 return {"job": job, "event": ev, "done": True}
 
             checks = check["checks"]
-            downgraded, upheld = [], []
+            cost = check.get("cost_usd") or 0.0
+            upheld, refused = [], {}
             for dim, verdict in list(checks.items()):
                 v = str((verdict or {}).get("verdict", "")).lower()
                 current = s["dimensions"].get(dim)
@@ -385,10 +411,59 @@ def step(job_id: str) -> dict:
                     continue
                 if v == "confirmed":
                     upheld.append(dim)
-                    continue
-                downgraded.append((dim, v, (verdict or {}).get("reason", "")))
-                # Fail closed: a challenged anchor stops being a number. The producer's
-                # original anchor is kept in the audit trail, not in the score.
+                else:
+                    refused[dim] = (v, (verdict or {}).get("reason", ""))
+
+            # Re-anchor: one bounded chance for the producer to land a supportable claim
+            # rather than the over-reached anchor Watson refused. Fail closed only at the end.
+            reanchored = []
+            if refused:
+                feedback = {d: r for d, (_, r) in refused.items()}
+                try:
+                    re_res = llm.propose(ANCHORS, s, docs, dims=list(refused), feedback=feedback)
+                except llm.ProposalError:
+                    re_res = None
+                if re_res and re_res.get("dimensions"):
+                    for dim, d in re_res["dimensions"].items():
+                        s["dimensions"][dim] = {
+                            "score": d.get("score"),
+                            "confidence": d.get("confidence", "low"),
+                            "summary": d.get("summary", ""),
+                            "sources": d.get("sources") or [],
+                            "facts": d.get("facts") or {},
+                            "no_evidence": (
+                                (d.get("score") is None and not d.get("facts"))
+                                or not (d.get("sources") or [])
+                            ),
+                        }
+                    cost += re_res.get("cost_usd") or 0.0
+                    reanchored = list(re_res["dimensions"].keys())
+                    try:
+                        re_check = llm.validate_proposal(ANCHORS, s, docs, s["dimensions"])
+                    except llm.ProposalError:
+                        re_check = None
+                    if re_check:
+                        cost += re_check.get("cost_usd") or 0.0
+                        for dim, verdict in (re_check.get("checks") or {}).items():
+                            v = str((verdict or {}).get("verdict", "")).lower()
+                            current = s["dimensions"].get(dim)
+                            if current is None:
+                                continue
+                            if current.get("score") is None and not (
+                                    current.get("facts") and ANCHORS["dimensions"].get(dim, {}).get("mechanical")):
+                                continue
+                            if v == "confirmed":
+                                if dim not in upheld:
+                                    upheld.append(dim)
+                                refused.pop(dim, None)
+                            else:
+                                refused[dim] = (v, (verdict or {}).get("reason", ""))
+
+            # Whatever still stands refused is nulled — the fail-closed gate.
+            downgraded = []
+            for dim, (v, reason) in refused.items():
+                current = s["dimensions"].get(dim)
+                downgraded.append((dim, v, reason))
                 s["dimensions"][dim] = {
                     **s["dimensions"][dim],
                     "producer_score": current.get("score"),
@@ -397,23 +472,27 @@ def step(job_id: str) -> dict:
                     "facts": {},
                     "validator_verdict": v,
                     "summary": (
-                        f"[Watson: {v}] {verdict.get('reason', '')} "
+                        f"[Watson: {v}] {reason} "
                         + (f"Claimed facts {current.get('facts') or {}} not upheld."
                            if current.get("score") is None
                            else f"Original anchor {current.get('score')} not upheld.")
                     ),
                     "no_evidence": True,
                 }
+
             job["validation"] = {
                 "model": check.get("model"),
-                "cost_usd": check.get("cost_usd") or 0.0,
+                "cost_usd": cost,
                 "upheld": upheld,
                 "downgraded": [d for d, _, _ in downgraded],
+                "reanchored": reanchored,
             }
-            cost = (job.get("proposal") or {}).get("cost_usd") or 0.0
-            job.setdefault("proposal", {})["cost_usd"] = round(cost + (check.get("cost_usd") or 0.0), 6)
+            base = (job.get("proposal") or {}).get("cost_usd") or 0.0
+            job.setdefault("proposal", {})["cost_usd"] = round(base + cost, 6)
             detail = (f"independent pass · {check.get('model')} · {len(upheld)} upheld · "
                       f"{len(downgraded)} refused and set to null")
+            if reanchored:
+                detail += f" · re-anchored {len(reanchored)} after refusal"
             if downgraded:
                 detail += " (" + ", ".join(f"{d}: {v}" for d, v, _ in downgraded) + ")"
             ev = _event(job, stage, detail, ok=not downgraded, checks=checks)

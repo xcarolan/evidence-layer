@@ -5,7 +5,7 @@ It covers authentication, error codes and worked examples. It does **not** expla
 pipeline is shaped as it is — `ARCHITECTURE.md` does — and it does not define the payload
 shapes in full; `DATA_MODEL.md` does.
 
-Two surfaces: HTML pages for a human, JSON for a program. Eight pages. The JSON routes are listed below.
+Two surfaces: HTML pages for a human, JSON for a program. Nine pages. The JSON routes are listed below.
 
 Authentication has two modes. Without `DATABASE_URL`, routes marked **admin** require
 `X-Admin-Key` equal to `EVIDENCE_ADMIN_KEY`. If that variable is unset the route returns
@@ -27,6 +27,7 @@ are the signed-in operator. `GET /healthz` is open and checks the database.
 | `/controls` | the control set, each with what enforces it |
 | `/failure-register` | the ten failure modes, each with its mitigation and status |
 | `/corrections` | every correction, newest first |
+| `/review` | the queue of unattested fields and unverified findings |
 | `/admin` | the operator console — add a counterparty, run the stages |
 
 ## API
@@ -42,6 +43,7 @@ are the signed-in operator. `GET /healthz` is open and checks the database.
 | GET | `/api/counterparty/{cid}` | — | one counterparty with scored dimensions |
 | GET | `/api/coverage` | — | coverage statistics across the register |
 | GET | `/api/gate` | — | the regression gate result (see below) |
+| GET | `/api/review` | — | `{items, counts}` — everything awaiting a human |
 | POST | `/api/attest/{cid}/{dimension}` | admin | record a human attestation on one field |
 | POST | `/api/suspend` | admin | flip the kill switch |
 | GET | `/admin` | — | the console page |
@@ -50,6 +52,9 @@ are the signed-in operator. `GET /healthz` is open and checks the database.
 | POST | `/api/admin/jobs` | admin | create a job: `{spec_id}`. `actor` in the body is ignored when a session is in force |
 | POST | `/api/admin/entities` | admin | create a counterparty: `{entity, documents?, research?}` |
 | POST | `/api/admin/counterparties/{cid}/disqualifiers` | admin | write a finding: `{class, basis, sources, verified_by?, verified_at?}` — 422 without an official record |
+| POST | `/api/admin/counterparties/{cid}/disqualifiers/{index}/verify` | admin | name a verifier on a finding: `{by}`; the signed-in operator when a session is in force |
+| DELETE | `/api/admin/specs/{spec_id}` | admin | delete a runtime spec; fixtures are refused (404) |
+| DELETE | `/api/admin/counterparties/{cid}` | admin | delete a runtime record; fixtures are refused (404) |
 | POST | `/api/admin/jobs/{job_id}/step` | admin | advance one stage: `{job, event, done}` |
 | POST | `/api/admin/reset` | admin | return the demo to its seeded state |
 

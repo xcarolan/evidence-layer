@@ -130,3 +130,38 @@ def test_kill_switch_state_survives_restart(monkeypatch, tmp_path):
     finally:
         main.STATE.clear()
         main.STATE.update(saved)
+
+
+def test_store_delete_removes_runtime_record_and_its_evidence():
+    store.add_evidence({"id": "EV-X1", "title": "t", "kind": "attestation", "body": "x"})
+    store.add({"id": "CP-X1", "legal_name": "X Corp", "document_ids": ["EV-X1"]})
+    assert store.get("CP-X1") is not None
+    assert store.evidence("EV-X1") is not None
+    assert store.delete("CP-X1") is True
+    assert store.get("CP-X1") is None
+    assert store.evidence("EV-X1") is None
+    # a fixture record is read-only
+    assert store.delete("CP-0001") is False
+    assert store.get("CP-0001") is not None
+
+
+def test_attest_records_a_named_review_in_the_overlay():
+    store.attest("CP-0002", "operational_resilience", "s.tester")
+    rec = store.get("CP-0002")
+    assert rec["review"]["operational_resilience"]["state"] == "human_reviewed"
+    assert rec["review"]["operational_resilience"]["by"] == "s.tester"
+
+
+def test_verify_disqualifier_records_a_named_verifier():
+    store.set_disqualifiers("CP-0002", [{
+        "class": "shell_ownership", "basis": "opaque structure", "sources": [],
+        "verified_by": None, "verified_at": None,
+    }])
+    rec = store.verify_disqualifier("CP-0002", 0, "s.tester")
+    assert rec["disqualifier_candidates"][0]["verified_by"] == "s.tester"
+    assert rec["disqualifier_candidates"][0]["verified_at"] is not None
+
+def test_is_fixture_distinguishes_runtime_records():
+    assert store.is_fixture("CP-0001") is True
+    store.add({"id": "CP-X9", "legal_name": "Runtime X", "document_ids": []})
+    assert store.is_fixture("CP-X9") is False

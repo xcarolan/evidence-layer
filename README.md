@@ -43,8 +43,8 @@ Stop `./run.sh` and the one-shot container with Ctrl-C. Stop the host deployment
 The database volume survives that. `docker compose down -v` deletes it.
 
 On the demo path, runtime state (console-added records, corrections, and the kill-switch decision) is written
-to `data/runtime.json` and `data/state.json` — both gitignored — and survives a restart. In-flight jobs and
-attestations on that path do not. The reset button on `/admin` returns to the seeded fixtures and clears
+to `data/runtime.json` and `data/state.json` — both gitignored — and survives a restart, as do
+attestations and finding verifications. In-flight jobs do not. The reset button on `/admin` returns to the seeded fixtures and clears
 the runtime delta. The fixtures themselves stay read-only.
 
 ---
@@ -61,7 +61,8 @@ With a database, each change appends a `record_versions` row. The record a page 
 Nothing updates an old version in place. Fixture files under `data/` are never written.
 
 Attestations, kill-switch decisions, specs, and jobs are rows in the same database. A restart resumes a job
-at the stage it had reached, instead of dropping it. `reset()` deletes the runtime rows and leaves the
+at the stage it had reached, instead of dropping it. Deleting a runtime record appends a `delete` version:
+the record leaves the register, its history stays, and its id is not reused. `reset()` deletes the runtime rows and leaves the
 fixture seed (`reason = seed` on the version table, `source = fixture` on evidence).
 
 Without `DATABASE_URL`, none of that connects. The process keeps using `runtime.json` and `state.json`.
@@ -315,9 +316,9 @@ not a test.
   plus Sherlock web search, see "Where evidence comes from") and runs when a record is driven from `/admin` with
   the relevant keys.
 - Durable run history on the demo path. `./run.sh` keeps published records, runtime evidence,
-  corrections and the kill-switch decision in `data/runtime.json` and `data/state.json`. In-flight
-  jobs and attestations on that path are still in memory. `docker compose up -d` is the path that
-  appends versions, persists attestations, and resumes a job after a restart.
+  attestations, corrections and the kill-switch decision in `data/runtime.json` and `data/state.json`.
+  In-flight jobs on that path are still in memory. `docker compose up -d` is the path that
+  appends versions, keeps an attestation ledger, and resumes a job after a restart.
 - Guaranteed validator reproducibility. The validator is pinned — temperature 0 and a fixed seed — and re-measured
   3/3 identical on identical input, but a provider can still route to a different backend, so determinism is
   best-effort, not contractual, and flags stay triage-only.

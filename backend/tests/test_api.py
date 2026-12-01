@@ -216,3 +216,78 @@ def test_kill_switch_records_the_decision(client):
     assert log[-1]["reason"] == "legal review"
     # put it back so other tests see the default state
     client.post("/api/suspend", json={"suspended": False}, headers={"X-Admin-Key": KEY})
+
+
+def test_delete_spec_route(client):
+    from app import runner
+    s = runner.create_spec({"legal_name": "Acme Inc"}, research=True)
+    r = client.delete(f"/api/admin/specs/{s['id']}", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert runner.spec(s["id"]) is None
+    # a fixture spec is not deletable
+    r = client.delete("/api/admin/specs/SPEC-01", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 404
+    # no key -> 403
+    r = client.delete("/api/admin/specs/SPEC-01")
+    assert r.status_code == 403
+
+
+def test_delete_counterparty_route(client):
+    store.add_evidence({"id": "EV-X1", "title": "t", "kind": "attestation", "body": "x"})
+    store.add({"id": "CP-X1", "legal_name": "X Corp", "document_ids": ["EV-X1"]})
+    r = client.delete("/api/admin/counterparties/CP-X1", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert store.get("CP-X1") is None
+    # a fixture counterparty is not deletable
+    r = client.delete("/api/admin/counterparties/CP-0001", headers={"X-Admin-Key": KEY})
+    assert r.status_code == 404
+
+
+def test_review_queue_reports_pending_work(client):
+    r = client.get("/api/review")
+    assert r.status_code == 200
+    d = r.json()
+    items = {i["counterparty"]: i for i in d["items"]}
+    assert "CP-0002" in items
+    fields = [f["dimension"] for f in items["CP-0002"]["pending_fields"]]
+    assert "operational_resilience" in fields
+    assert d["counts"]["pending_fields"] >= 1
+
+
+def test_attest_endpoint_persists(client):
+    r = client.post("/api/attest/CP-0002/operational_resilience",
+                    json={"by": "tester"}, headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert "operational_resilience" in r.json()["reviewed_dimensions"]
+    # fully reviewed now, so CP-0002 drops out of the queue
+    q = client.get("/api/review").json()
+    assert "CP-0002" not in [i["counterparty"] for i in q["items"]]
+
+
+def test_verify_disqualifier_route(client):
+    store.set_disqualifiers("CP-0002", [{
+        "class": "shell_ownership", "basis": "opaque structure", "sources": [],
+        "verified_by": None, "verified_at": None,
+    }])
+    r = client.post("/api/admin/counterparties/CP-0002/disqualifiers/0/verify",
+                    json={"by": "tester"}, headers={"X-Admin-Key": KEY})
+    assert r.status_code == 200
+    assert r.json()["verdict"] == "REJECTED"
+    assert store.get("CP-0002")["disqualifier_candidates"][0]["verified_by"] == "tester"
+
+def test_markdown_lite_renders_evidence_bodies():
+    html = app_module.md("## H\n\n**bold** and *italic* and `code`\n\n- a\n- b\n\n1. one")
+    assert "<h2>H</h2>" in html
+    assert "<strong>bold</strong>" in html
+    assert "<em>italic</em>" in html
+    assert "<code>code</code>" in html
+    assert "<ul>" in html and "<li>a</li>" in html
+    assert "<ol>" in html and "<li>one</li>" in html
+    # no HTML injection
+    assert "<script>" not in app_module.md("<script>x</script>")
+
+def test_evidence_page_renders_body_as_html(client):
+    r = client.get("/evidence/EV-1001")
+    assert r.status_code == 200
+    assert "<p>" in r.text           # the md filter output must not be auto-escaped
+    assert "&lt;p&gt;" not in r.text

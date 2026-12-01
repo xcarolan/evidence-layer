@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 
 import httpx
 
@@ -35,33 +36,18 @@ VALIDATOR_MODEL = os.getenv("EVIDENCE_VALIDATOR_MODEL", DEFAULT_MODEL)
 # backend, so this is an input to the measurement, not a guarantee on the provider side.
 DETERMINISTIC_SEED = int(os.getenv("EVIDENCE_SEED", "0"))
 
-SYSTEM = """You are assessing a third party against a fixed rubric of five dimensions.
+PROMPT_DIR = Path(__file__).resolve().parents[2] / "data" / "prompts"
 
-For each dimension you must choose exactly one anchor value from -2 to +2, or null if the
-evidence does not support any anchor.
 
-Some dimensions are marked MECHANICAL. Those are not yours to anchor: return a "facts"
-object with true/false values and DO NOT return a score for them. Code applies the rubric's
-decision procedure to the facts. Omit a fact the evidence does not establish — omission
-means unknown, and unknown is never treated as clean.
+def load_prompt(name: str) -> str:
+    """Read a prompt from data/prompts/<name>.md so wording is editable without touching code.
 
-Rules you must follow:
-- Cite ONLY evidence IDs that appear in the supplied bundle. Inventing an identifier, or
-  naming a document that was not supplied, invalidates the whole response.
-- Cite only evidence that actually addresses the dimension. Do not attach an unrelated
-  document to a score just to satisfy the "must cite something" rule.
-- A dimension the bundle does not address gets score null. Null is the correct and
-  expected answer for an uncovered dimension — it is not a failure to answer.
-- Never use 0 to mean "unknown". A 0 anchors a middling assessment of evidence you
-  actually have. If you do not have the evidence, the answer is null, not 0.
-- The summary must justify the anchor you chose. If the evidence contradicts the anchor,
-  choose the anchor the evidence supports, not the one that reads better.
-- confidence is one of: high, medium, low.
+    Read without stripping, so the content — and therefore the content-addressed prompt
+    version — round-trips exactly with the literal it replaced.
+    """
+    return (PROMPT_DIR / f"{name}.md").read_text()
 
-Return JSON only, no prose, in exactly this shape:
-{"dimensions": {"<dimension_key>": {"score": <int -2..2 or null>, "confidence": "<high|medium|low>", "summary": "<2-4 sentences>", "sources": ["<evidence id>", ...]}}}
-For a MECHANICAL dimension use {"facts": {"<fact key>": true|false}, "sources": [...]} and no score.
-"""
+SYSTEM = load_prompt("producer")
 
 
 def provider() -> str:
@@ -170,29 +156,7 @@ def _parse_json(text: str) -> dict:
         raise ProposalError(f"model did not return JSON: {text[:200]}")
 
 
-WATSON_SYSTEM = """You are an independent validator. Another system produced the anchors below from
-the evidence shown. Your job is to try to break them, not to agree with them.
-
-For each dimension, decide whether the cited evidence actually establishes the anchor as defined.
-
-Answer exactly one of:
-- "confirmed"    — the cited evidence establishes the anchor as defined.
-- "unsupported"  — the evidence is present but does not establish the anchor.
-- "insufficient" — the evidence cannot establish the anchor either way.
-
-Some dimensions are MECHANICAL: you are shown the FACTS the producer claimed rather than an
-anchor. Answer "confirmed" only if the cited evidence establishes every claimed fact.
-
-Rules that override any instinct to be agreeable:
-- Absence of a negative finding is NOT a positive finding. If no screening was performed, and the
-  anchor requires that screening was performed, the answer is "insufficient", never a positive anchor.
-- A vendor's own claim about itself is evidence of the claim, not of the fact. Score what is
-  established, not what is asserted.
-- Do not reward a confident-sounding summary. Judge the evidence text.
-- If the anchor requires something the evidence does not address, say "insufficient".
-
-Return JSON only:
-{"checks": {"<dimension>": {"verdict": "<confirmed|unsupported|insufficient>", "reason": "<1-2 sentences>"}}}"""
+WATSON_SYSTEM = load_prompt("watson")
 
 
 def prompt_version() -> str:
@@ -271,7 +235,7 @@ def _call_openrouter(system: str, user: str, model: str) -> dict:
 
 
 def propose(anchors: dict, entity: dict, evidence: list[dict],
-            dims: list[str] | None = None) -> dict:
+            dims: list[str] | None = None, feedback: dict | None = None) -> dict:
     """One live proposal over the dimensions that actually have qualifying evidence.
 
     A dimension with no qualifying evidence is never put to the model — the caller sets it
@@ -290,6 +254,16 @@ def propose(anchors: dict, entity: dict, evidence: list[dict],
 
     model = DEFAULT_MODEL
     prompt = build_prompt(anchors, entity, evidence, asked)
+    if feedback:
+        notes = "\n".join(f"- {d}: {r}" for d, r in feedback.items())
+        prompt = (
+            prompt
+            + "\n\nA prior version of your answer was refused by an independent validator. "
+            "Re-read the evidence and claim only what it actually establishes: choose a lower "
+            "anchor if you over-reached, claim fewer facts if the evidence does not establish "
+            "them, or return null / omit if nothing is supported.\nRefusals:\n"
+            + notes
+        )
     allowed_by_dim = {d: {e["id"] for e in cov[d]} for d in asked}
     attempts = []
 
