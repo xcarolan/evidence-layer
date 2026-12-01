@@ -43,12 +43,12 @@ are the signed-in operator. `GET /healthz` is open and checks the database.
 | GET | `/api/counterparty/{cid}` | — | one counterparty with scored dimensions |
 | GET | `/api/coverage` | — | coverage statistics across the register |
 | GET | `/api/gate` | — | the regression gate result (see below) |
-| GET | `/api/review` | — | `{items, counts}` — everything awaiting a human |
+| GET | `/api/review` | — | `{publication_suspended, items, counts}` — everything awaiting a human; empty while suspended |
 | POST | `/api/attest/{cid}/{dimension}` | admin | record a human attestation on one field |
 | POST | `/api/suspend` | admin | flip the kill switch |
 | GET | `/admin` | — | the console page |
-| GET | `/api/admin/specs` | — | `{specs, stages, labels, live_available, provider, model}` |
-| GET | `/api/admin/jobs` | — | `{jobs: [...]}` newest first |
+| GET | `/api/admin/specs` | admin | `{specs, stages, labels, live_available, provider, model}` |
+| GET | `/api/admin/jobs` | admin | `{jobs: [...]}` newest first |
 | POST | `/api/admin/jobs` | admin | create a job: `{spec_id}`. `actor` in the body is ignored when a session is in force |
 | POST | `/api/admin/entities` | admin | create a counterparty: `{entity, documents?, research?}` |
 | POST | `/api/admin/counterparties/{cid}/disqualifiers` | admin | write a finding: `{class, basis, sources, verified_by?, verified_at?}` — 422 without an official record |
@@ -160,5 +160,5 @@ the failure is in the record, where a reviewer can see it.
 `POST /api/suspend {"suspended": true, "reason": "..."}` withholds served output. Every
 counterparty comes back with `verdict: "SUSPENDED"`, `overall_score: null`, and empty
 `dimensions`, `flags` and `disqualifiers`; the record page and the register show the withholding
-notice instead. `/api/coverage`, `/controls` and `/api/gate` keep reporting real figures — the
+notice instead. `/api/review` returns an empty queue. `/api/coverage`, `/controls` and `/api/gate` keep reporting real figures — the
 pipeline keeps running behind the switch, which is the point of having one.

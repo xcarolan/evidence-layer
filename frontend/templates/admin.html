@@ -63,7 +63,10 @@ Beneficial owners: two natural persons disclosed." style="width:100%;padding:10p
   </label>
   <div style="display:flex;gap:8px;align-items:center;margin-top:10px;flex-wrap:wrap">
     <button id="addrun" style="padding:7px 16px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer;font-weight:600">Add and run →</button>
-    <span class="faint" style="font-size:12.5px" id="modelinfo">checking provider…</span>
+    <span class="faint" style="font-size:12.5px" id="modelinfo">
+      {%- if live_available %}live mode · {{ model }} · proposals are real model calls, reproducible best-effort (temperature 0, fixed seed)
+      {%- else %}replay mode · set OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to enable live proposals
+      {%- endif %}</span>
   </div>
   <div class="notice warn" style="margin:12px 0 0;font-size:12.5px">
     <strong>If this assesses a real company:</strong> it is a working assessment aid, not a published rating.
@@ -123,6 +126,7 @@ function saveKey() {
   sessionStorage.setItem(KEY_STORE, keyEl().value || '');
   stateEl().textContent = key() ? 'key set (' + key().slice(0,4) + '…)' : 'no key set';
   keyEl().value = '';
+  refresh();
 }
 function headers() {
   const h = {'Content-Type': 'application/json'};
@@ -181,10 +185,13 @@ let JOBS = [];
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 async function refresh() {
-  const r = await fetch('/api/admin/jobs');
+  const tb = document.querySelector('#jobs tbody');
+  const note = text => { tb.innerHTML = '<tr><td colspan="7" class="faint">' + text + '</td></tr>'; };
+  const r = await fetch('/api/admin/jobs', {headers: headers()});
+  if (authFailed(r.status)) { JOBS = []; note(SESSION_AUTH ? 'sign in to see jobs' : 'set the admin key to see jobs'); return; }
+  if (!r.ok) { note('could not load jobs: ' + r.status); return; }
   const {jobs} = await r.json();
   JOBS = jobs;
-  const tb = document.querySelector('#jobs tbody');
   if (!jobs.length) { tb.innerHTML = '<tr><td colspan="7" class="faint">no jobs yet</td></tr>'; return; }
   tb.innerHTML = jobs.map(j => {
     const active = j.status === 'running' || j.status === 'queued';
@@ -305,12 +312,6 @@ document.querySelectorAll('button.run').forEach(b => {
 });
 document.getElementById('addrun').addEventListener('click', addAndRun);
 
-fetch('/api/admin/specs').then(r => r.json()).then(d => {
-  document.getElementById('modelinfo').textContent = d.live_available
-    ? 'live mode · ' + d.model + ' · proposals are real model calls, reproducible best-effort (temperature 0, fixed seed)'
-    : 'replay mode · set OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to enable live proposals';
-});
-
 if (SESSION_AUTH) {
   const form = document.getElementById('loginform');
   form.addEventListener('submit', async (ev) => {
@@ -327,6 +328,7 @@ if (SESSION_AUTH) {
     signedIn = true;
     stateEl().textContent = 'signed in as ' + body.operator.name;
     document.getElementById('password').value = '';
+    refresh();
   });
   fetch('/api/session').then(r => r.json()).then(d => {
     signedIn = !!(d.operator);

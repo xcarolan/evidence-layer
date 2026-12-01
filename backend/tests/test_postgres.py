@@ -255,3 +255,12 @@ def test_the_pages_do_not_ask_for_a_key(client):
     page = client.get("/review")
     assert "const SESSION_AUTH = true" in page.text
     assert 'id="key"' not in page.text
+
+
+def test_admin_reads_require_a_session(client):
+    paths = ("/api/admin/specs", "/api/admin/jobs")
+    for path in paths:
+        assert client.get(path, headers={"X-Admin-Key": "ci-key"}).status_code == 401
+    _login(client)
+    for path in paths:
+        assert client.get(path).status_code == 200

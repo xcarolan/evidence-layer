@@ -152,7 +152,9 @@ def test_console_routes_require_the_admin_key():
 
     app_module.ADMIN_KEY = KEY
     client = TestClient(app_module.app)
-    assert client.get("/api/admin/specs").status_code == 200
+    for path in ("/api/admin/specs", "/api/admin/jobs"):
+        assert client.get(path).status_code == 403
+        assert client.get(path, headers={"X-Admin-Key": KEY}).status_code == 200
     assert client.post("/api/admin/jobs", json={"spec_id": "SPEC-01"}).status_code == 403
     ok = client.post("/api/admin/jobs", json={"spec_id": "SPEC-01"},
                      headers={"X-Admin-Key": KEY})
@@ -175,6 +177,9 @@ def test_console_page_renders():
     assert "X-Admin-Key" in r.text
     for s in runner.SPECS:
         assert s["id"] in r.text
+        # the page is public, so it carries spec identity only, never findings
+        for c in s.get("disqualifier_candidates", []):
+            assert c["basis"] not in r.text
 
 
 def _publish_live(spec_id: str):
@@ -241,3 +246,15 @@ def test_delete_spec_removes_only_runtime_specs():
     # fixture specs are not deletable
     assert runner.delete_spec("SPEC-01") is False
     assert runner.spec("SPEC-01") is not None
+
+
+def test_stepping_a_job_whose_spec_was_deleted_fails_the_job():
+    s = runner.create_spec({"legal_name": "Gone Ltd"},
+                           [{"title": "Note", "body": "x", "kind": "unclassified"}])
+    job = runner.create_job(s["id"])
+    runner.step(job["id"])
+    assert runner.delete_spec(s["id"]) is True
+    result = runner.step(job["id"])
+    assert result["done"] is True
+    assert result["job"]["status"] == "failed"
+    assert "deleted" in result["event"]["detail"]

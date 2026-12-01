@@ -52,6 +52,11 @@ async function load() {
     c.records_pending + ' record(s) with work · ' + c.pending_fields + ' field(s) to attest · '
     + c.pending_verification + ' record(s) with an unverified finding';
   const q = document.getElementById('queue');
+  if (d.publication_suspended) {
+    document.getElementById('stats').textContent = '';
+    q.innerHTML = '<div class="notice bad" style="margin-top:12px">Publication is suspended, so the review queue is withheld.</div>';
+    return;
+  }
   if (!d.items.length) {
     q.innerHTML = '<div class="notice good" style="margin-top:12px">Nothing pending — every field is attested and every finding verified.</div>';
     return;

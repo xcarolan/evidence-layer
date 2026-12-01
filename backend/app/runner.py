@@ -248,6 +248,12 @@ def step(job_id: str) -> dict:
 
     stage = STAGES[job["stage_index"]]
     s = spec(job["spec_id"])
+    if s is None:
+        job["status"] = "failed"
+        ev = _event(job, stage, f"specification {job['spec_id']} was deleted — the run cannot "
+                    "continue", ok=False)
+        _save(job)
+        return {"job": job, "event": ev, "done": True}
 
     if stage == "research":
         cited = sorted({e for d in s["dimensions"].values() for e in d.get("sources", [])})

@@ -291,3 +291,29 @@ def test_evidence_page_renders_body_as_html(client):
     assert r.status_code == 200
     assert "<p>" in r.text           # the md filter output must not be auto-escaped
     assert "&lt;p&gt;" not in r.text
+
+
+def test_review_queue_is_withheld_while_suspended(client, monkeypatch):
+    monkeypatch.setitem(app_module.STATE, "publication_suspended", True)
+    d = client.get("/api/review").json()
+    assert d["publication_suspended"] is True
+    assert d["items"] == []
+    assert set(d["counts"].values()) == {0}
+
+
+@pytest.mark.parametrize("url", [
+    "javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,x", "vbscript:x",
+    " javascript:alert(1)", "\x01javascript:alert(1)",
+])
+def test_markdown_links_refuse_script_schemes(url):
+    html = app_module.md(f"see [the source]({url}) now")
+    assert "href" not in html
+    assert "the source" in html
+
+
+@pytest.mark.parametrize("url", [
+    "https://example.com/a?b=1&c=2", "http://example.com", "mailto:a@example.com",
+    "/evidence/EV-1001", "#top",
+])
+def test_markdown_links_keep_safe_urls(url):
+    assert "<a href=" in app_module.md(f"[x]({url})")

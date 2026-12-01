@@ -53,13 +53,23 @@ app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="
 templates = Jinja2Templates(directory=str(BASE / "frontend" / "templates"))
 
 
+# Evidence bodies can be researched web pages, so a link target is untrusted. Only these
+# forms become links: web and mail URLs, a path on this site, or a fragment.
+_SAFE_URL = re.compile(r"(?:https?:|mailto:|/|#)", re.IGNORECASE)
+
+
+def _md_link(m: re.Match) -> str:
+    text, url = m.group(1), m.group(2)
+    return f'<a href="{url}">{text}</a>' if _SAFE_URL.match(url) else text
+
+
 def _md_inline(s: str) -> str:
     """Inline markdown — bold, italic, code, links. Input is HTML-escaped first."""
     s = _html_escape(s)
     s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
     s = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"<em>\1</em>", s)
     s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
-    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", _md_link, s)
     return s
 
 
@@ -450,9 +460,12 @@ def api_gate():
 @app.get("/api/review")
 def api_review():
     """The human-review queue: every record with an unreviewed field or an unverified
-    disqualifier, plus what each needs before it can be signed off."""
+    disqualifier, plus what each needs before it can be signed off.
+
+    Empty while publication is suspended: the queue carries verdicts and findings (C10)."""
+    suspended = STATE["publication_suspended"]
     items = []
-    for rec in load_records().values():
+    for rec in [] if suspended else load_records().values():
         a = assess(rec, ANCHORS)
         reviewed = set(a["reviewed_dimensions"])
         pending_fields = [
@@ -475,6 +488,7 @@ def api_review():
                 "pending_disqualifiers": pending_disqualifiers,
             })
     return {
+        "publication_suspended": suspended,
         "items": items,
         "counts": {
             "records_pending": len(items),
@@ -554,24 +568,28 @@ def admin_page(request: Request):
     """The operator console. Running a counterparty mutates state, so the routes it calls are admin-gated."""
     return templates.TemplateResponse(
         request, "admin.html",
-        {"specs": runner.SPECS, "jobs": list(runner.JOBS.values())[::-1],
+        {"specs": runner.SPECS,
          "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
          "state": STATE, "anchor_version": ANCHOR_VERSION,
-         "session_auth": db.enabled()},
+         "session_auth": db.enabled(),
+         "live_available": llm.available(), "model": llm.DEFAULT_MODEL},
     )
 
 
 @app.get("/api/admin/specs")
-def admin_specs():
-    """The run inputs plus which provider and model are actually live."""
+def admin_specs(operator: dict | None = Depends(require_operator)):
+    """The run inputs plus which provider and model are actually live.
+
+    Gated although it only reads: specs carry anchors and findings, which the public
+    routes withhold while publication is suspended (C10)."""
     return {"specs": runner.SPECS, "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
             "live_available": llm.available(), "provider": llm.provider(),
             "model": llm.DEFAULT_MODEL, "gate": gate.status()}
 
 
 @app.get("/api/admin/jobs")
-def admin_jobs():
-    """Every job, newest first, with its stage events."""
+def admin_jobs(operator: dict | None = Depends(require_operator)):
+    """Every job, newest first, with its stage events. Gated: jobs carry verdicts and scores."""
     return {"jobs": list(runner.JOBS.values())[::-1]}
 
 
