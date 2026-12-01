@@ -172,5 +172,50 @@ def test_console_page_renders():
     r = client.get("/admin")
     assert r.status_code == 200
     assert "Pipeline console" in r.text
+    assert "X-Admin-Key" in r.text
     for s in runner.SPECS:
         assert s["id"] in r.text
+
+
+def _publish_live(spec_id: str):
+    """Jump a job to the publish stage in live mode, without calling a model."""
+    job = runner.create_job(spec_id, "tester", mode="replay")
+    job["mode"] = "live"
+    job["stage_index"] = runner.STAGES.index("publish")
+    return runner.step(job["id"])
+
+
+def test_live_publish_refuses_an_unbound_registration():
+    spec = runner.create_spec(
+        {"legal_name": "Unbound Ltd", "jurisdiction": "GB"},
+        [{"title": "Note", "body": "no registry id", "kind": "unclassified"}],
+    )
+    assert runner.registration_is_unbound(spec["registration"])
+    result = _publish_live(spec["id"])
+    assert result["done"] is True
+    assert result["job"]["status"] == "failed"
+    assert result["job"]["record_id"] is None
+    assert "registration" in result["event"]["detail"]
+
+
+def test_live_publish_binds_a_registry_extract():
+    spec = runner.create_spec(
+        {"legal_name": "Bound Ltd", "jurisdiction": "GB"},
+        [{"title": "Register", "body": "Company number: 08821407\nStatus: active",
+          "kind": "registry_extract"}],
+    )
+    result = _publish_live(spec["id"])
+    assert result["job"]["status"] == "complete"
+    assert store.get(result["job"]["record_id"])["registration"] == "08821407"
+
+
+def test_replay_publish_keeps_a_placeholder_registration():
+    spec = runner.create_spec(
+        {"legal_name": "Replay Ltd"},
+        [{"title": "Note", "body": "x", "kind": "unclassified"}],
+    )
+    job = runner.create_job(spec["id"], "tester", mode="replay")
+    job["stage_index"] = runner.STAGES.index("publish")
+    result = runner.step(job["id"])
+    assert result["job"]["status"] == "complete"
+    assert store.get(result["job"]["record_id"])["registration"] == "—"

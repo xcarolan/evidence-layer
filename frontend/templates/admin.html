@@ -10,6 +10,19 @@
   the pipeline advancing, not a recorded animation.
 </p>
 
+{% if session_auth %}
+<div class="notice warn" id="keybox">
+  <strong>Running a counterparty mutates state</strong>, so the console requires a signed-in operator (C9).
+  <form id="loginform" style="display:flex;gap:8px;margin-top:10px;max-width:560px;flex-wrap:wrap">
+    <input id="email" type="email" autocomplete="username" placeholder="Email" required
+           style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--rule);border-radius:4px;font-size:13px">
+    <input id="password" type="password" autocomplete="current-password" placeholder="Password" required
+           style="flex:1;min-width:140px;padding:7px 10px;border:1px solid var(--rule);border-radius:4px;font-size:13px">
+    <button type="submit" style="padding:7px 14px;border:1px solid var(--rule);border-radius:4px;background:#fff;cursor:pointer">Sign in</button>
+  </form>
+  <div class="faint mono" style="font-size:11.5px;margin-top:8px" id="keystate">not signed in</div>
+</div>
+{% else %}
 <div class="notice warn" id="keybox">
   <strong>Running a counterparty mutates state</strong>, so the console is gated like every other mutation (C9).
   Paste the admin key to continue. It is kept in this browser tab only.
@@ -20,6 +33,7 @@
   </div>
   <div class="faint mono" style="font-size:11.5px;margin-top:8px" id="keystate">no key set</div>
 </div>
+{% endif %}
 
 <h2>Add a counterparty</h2>
 <div class="panel">
@@ -96,20 +110,29 @@ Beneficial owners: two natural persons disclosed." style="width:100%;padding:10p
   runtime delta, returning to the ten seeded fixtures.
 </p>
 
+<script>const SESSION_AUTH = {{ session_auth | tojson }};</script>
 <script>
 {% raw %}
 const KEY_STORE = 'evidence-layer-key';
+let signedIn = false;
 const keyEl = () => document.getElementById('key');
 const stateEl = () => document.getElementById('keystate');
 
 function key() { return sessionStorage.getItem(KEY_STORE) || ''; }
 function saveKey() {
+  if (SESSION_AUTH) return;
   sessionStorage.setItem(KEY_STORE, keyEl().value || '');
   stateEl().textContent = key() ? 'key set (' + key().slice(0,4) + '…)' : 'no key set';
   keyEl().value = '';
 }
 function headers() {
-  return {'Content-Type': 'application/json', 'X-Admin-Key': key()};
+  const h = {'Content-Type': 'application/json'};
+  if (!SESSION_AUTH) h['X-Admin-Key'] = key();
+  return h;
+}
+function authFailed(status) {
+  if (SESSION_AUTH) return status === 401 || status === 503;
+  return status === 403 || status === 503;
 }
 function log(html) {
   document.getElementById('log').insertAdjacentHTML('beforeend', html);
@@ -124,7 +147,7 @@ async function run(specId) {
     const r = await fetch('/api/admin/jobs', {
       method: 'POST', headers: headers(), body: JSON.stringify({spec_id: specId})
     });
-    if (r.status === 403) { log('<div class="notice bad">403 — set the admin key above first.</div>'); return; }
+    if (authFailed(r.status)) { log('<div class="notice bad">' + (SESSION_AUTH ? 'Sign in above first.' : '403 — set the admin key above first.') + '</div>'); return; }
     if (!r.ok) { log('<div class="notice bad">could not create job: ' + r.status + '</div>'); return; }
     job = await r.json();
   } catch (e) {
@@ -172,7 +195,7 @@ async function refresh() {
 
 async function resetDemo() {
   const r = await fetch('/api/admin/reset', {method: 'POST', headers: headers()});
-  if (r.status === 403) { alert('Set the admin key first.'); return; }
+  if (authFailed(r.status)) { alert(SESSION_AUTH ? 'Sign in first.' : 'Set the admin key first.'); return; }
   document.getElementById('log').innerHTML = '';
   document.getElementById('runhead').textContent = 'demo reset to seeded state';
   refresh();
@@ -184,7 +207,7 @@ async function addAndRun() {
   const research = document.getElementById('e_research').checked;
   if (!name) { alert('Legal name is required.'); return; }
   if (!raw && !research) { alert('Paste documents, or tick "research this company" to let Sherlock find evidence.'); return; }
-  if (!key()) { alert('Set the admin key first.'); return; }
+  if (SESSION_AUTH ? !signedIn : !key()) { alert(SESSION_AUTH ? 'Sign in first.' : 'Set the admin key first.'); return; }
 
   const blocks = raw.split(/\n\s*---\s*\n/).map(b => b.trim()).filter(Boolean);
   // First line is "Title | evidence-class". The class is what the rubric checks against,
@@ -240,7 +263,30 @@ fetch('/api/admin/specs').then(r => r.json()).then(d => {
     : 'replay mode · set OPENROUTER_API_KEY (or ANTHROPIC_API_KEY) to enable live proposals';
 });
 
-if (key()) stateEl().textContent = 'key set (' + key().slice(0,4) + '…)';
+if (SESSION_AUTH) {
+  const form = document.getElementById('loginform');
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const r = await fetch('/api/login', {
+      method: 'POST', headers: headers(),
+      body: JSON.stringify({
+        email: document.getElementById('email').value,
+        password: document.getElementById('password').value
+      })
+    });
+    if (!r.ok) { stateEl().textContent = 'sign-in refused (' + r.status + ')'; return; }
+    const body = await r.json();
+    signedIn = true;
+    stateEl().textContent = 'signed in as ' + body.operator.name;
+    document.getElementById('password').value = '';
+  });
+  fetch('/api/session').then(r => r.json()).then(d => {
+    signedIn = !!(d.operator);
+    stateEl().textContent = signedIn ? ('signed in as ' + d.operator.name) : 'not signed in';
+  });
+} else if (key()) {
+  stateEl().textContent = 'key set (' + key().slice(0,4) + '…)';
+}
 refresh();
 {% endraw %}
 </script>

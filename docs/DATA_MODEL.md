@@ -3,14 +3,18 @@
 **Purpose.** Every shape the system stores or serves, verbatim from the code, plus what each
 source *adds* to a shape. It covers the rubric, specs, evidence, records, jobs and the enums
 they use. It does **not** cover scoring arithmetic or verdict precedence — those are in
-`ARCHITECTURE.md` §7 — and it is not a migration guide, because there is no database.
+`ARCHITECTURE.md` §7. The schema, when a database is configured, is `backend/sql/001_init.sql`.
 
-Everything is JSON on disk or in memory. No database, no migrations.
+Without `DATABASE_URL`, everything is JSON on disk or in memory. The seeded fixtures under
+`data/` are read-only and reproducible. The runtime delta — records and evidence added from
+the console, plus the corrections log — is persisted to `data/runtime.json`, and the
+kill-switch decision to `data/state.json` (both gitignored). Jobs and specs are in memory
+only and do not survive a restart. Attestations are not persisted.
 
-The seeded fixtures under `data/` are read-only and reproducible. The runtime delta — records
-and evidence added from the console, plus the corrections log — is persisted to
-`data/runtime.json`, and the kill-switch decision to `data/state.json` (both gitignored). Jobs
-and specs are in memory only and do not survive a restart.
+With `DATABASE_URL`, that snapshot is Postgres (`backend/sql/001_init.sql`). A change appends
+a `record_versions` row; the current record is the latest version. Attestations, the kill
+switch, specs and jobs are rows, and a restart resumes a job at its `stage_index`. Fixture
+files are still never written. `reset()` deletes runtime rows and leaves the fixture seed.
 
 ## `data/anchors.json` — the rubric
 
@@ -212,9 +216,10 @@ carry `anchors` or `flags` instead. `cost_usd` is a measured number from OpenRou
 ## The finding overlay
 
 Findings written through `POST /api/admin/counterparties/{cid}/disqualifiers` are not written
-into the fixture file. They live in `runtime.json` under `disqualifiers`, keyed by record id, and
-are re-applied when `all_records()` builds its view — so the fixture stays byte-identical (a test
-asserts it), the overlay survives a restart, and `reset()` clears it.
+into the fixture file. Without a database they live in `runtime.json` under `disqualifiers`,
+keyed by record id, and are re-applied when `all_records()` builds its view. With Postgres the
+same change is a new `record_versions` row whose body carries the list. Either way the fixture
+stays byte-identical (a test asserts it), the finding survives a restart, and `reset()` clears it.
 
 ## Verdicts
 

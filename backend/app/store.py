@@ -1,4 +1,4 @@
-"""Record store: fixtures in memory, runtime delta persisted as JSON.
+"""Record store: fixtures in memory, runtime delta persisted as JSON or Postgres.
 
 The demo seeds from the fixtures on disk and then accepts new records produced by
 the run engine. Fixtures are read-only and stay reproducible; the *runtime* delta —
@@ -6,15 +6,19 @@ records and evidence added from the console, plus the corrections log — is wri
 to ``runtime.json`` so a restart keeps the operator's work without touching the
 fixtures. ``reset()`` returns to the seeded state and clears the runtime delta.
 
-The reference deployment replaces the JSON snapshot with Postgres and appends a
-version per change rather than mutating a row.
+When ``DATABASE_URL`` is set, that snapshot is Postgres instead. Each change
+appends a ``record_versions`` row. The current record is the latest version.
+Fixture files are still never written.
 """
 
 from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
+
+from . import db
 
 BASE = Path(__file__).resolve().parents[2]
 DATA = BASE / "data"
@@ -66,7 +70,13 @@ def _load_runtime() -> None:
 
 
 def persist() -> None:
-    """Write the runtime delta — everything not in the fixtures — to disk."""
+    """Write the runtime delta — everything not in the fixtures — to disk.
+
+    Postgres writes happen in the mutators themselves, one version at a time,
+    so this is a no-op when a database is configured.
+    """
+    if db.enabled():
+        return
     snap = {
         "records": {k: v for k, v in _records.items() if k not in _fixture_record_ids},
         "evidence": {k: v for k, v in _evidence.items() if k not in _fixture_evidence_ids},
@@ -79,6 +89,38 @@ def persist() -> None:
 def _clear_runtime() -> None:
     if RUNTIME_FILE.exists():
         RUNTIME_FILE.unlink()
+
+
+def _seed_fixtures() -> None:
+    for eid in _fixture_evidence_ids:
+        db.seed_evidence(_evidence[eid])
+    for rid in _fixture_record_ids:
+        db.seed_record(_records[rid])
+
+
+def _overlay_postgres() -> None:
+    """Replace the in-memory seed with the latest stored version of each record."""
+    for rid, body in db.latest_records().items():
+        _records[rid] = body
+    for doc in db.runtime_evidence():
+        _evidence[doc["id"]] = doc
+    _corrections[:] = db.list_corrections()
+    _dq_overlay.clear()
+
+
+def reload_from_database() -> None:
+    """Rebuild memory from the fixture files, then overlay Postgres.
+
+    Called on boot. With no database this is the JSON load the demo already does.
+    """
+    load()
+    _corrections.clear()
+    _dq_overlay.clear()
+    if db.enabled():
+        _seed_fixtures()
+        _overlay_postgres()
+    else:
+        _load_runtime()
 
 
 def all_records() -> dict[str, dict]:
@@ -121,44 +163,92 @@ def add_evidence(doc: dict) -> dict:
     """Add a document from the researcher or the operator. Must carry an id and a kind."""
     all_records()  # ensure the seed ran
     _evidence[doc["id"]] = doc
-    persist()
+    if db.enabled():
+        db.upsert_runtime_evidence(doc)
+    else:
+        persist()
     return doc
 
 
-def add(record: dict) -> dict:
-    """Add a record produced by a run. Replaces any record with the same id."""
+def add(record: dict, actor: str | None = None) -> dict:
+    """Add a record produced by a run. Appends a version; does not mutate an old one."""
     all_records()  # ensure the seed ran
     _records[record["id"]] = record
-    persist()
+    if db.enabled():
+        db.append_version(record, "publish", actor=actor)
+    else:
+        persist()
     return record
 
 
-def set_disqualifiers(cid: str, candidates: list[dict]) -> dict | None:
+def set_disqualifiers(cid: str, candidates: list[dict], actor: str | None = None) -> dict | None:
     """Replace one record's disqualifier list, without touching the fixture on disk.
 
     The finding lives in the runtime overlay and is re-applied on load, so a restart keeps
-    the operator's work and ``reset()`` drops it. Returns the record as it now reads, or
-    None when the id is unknown.
+    the operator's work and ``reset()`` drops it. With Postgres the same change is a new
+    version whose body carries the list. Returns the record as it now reads, or None when
+    the id is unknown.
     """
-    if get(cid) is None:
+    rec = get(cid)
+    if rec is None:
         return None
+    updated = {**rec, "disqualifier_candidates": list(candidates)}
+    if db.enabled():
+        db.append_version(updated, "disqualifier", actor=actor)
+        _records[cid] = updated
+        _dq_overlay.pop(cid, None)
+        return updated
     _dq_overlay[cid] = list(candidates)
     persist()
     return get(cid)
 
 
+def record_attestation(cid: str, dimension: str, operator_name: str,
+                       operator_id: str | None = None, note: str | None = None) -> dict | None:
+    """Append a version whose review block names the operator, and a ledger row.
+
+    Returns None when the record does not exist. The fixture file is not written.
+    """
+    rec = get(cid)
+    if rec is None:
+        return None
+    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    review = dict(rec.get("review") or {})
+    review[dimension] = {"state": "human_reviewed", "by": operator_name, "at": at}
+    updated = {**rec, "review": review}
+    version = db.append_version(updated, "attestation", actor=operator_name)
+    db.insert_attestation(cid, dimension, operator_name, operator_id, note, at)
+    _records[cid] = updated
+    _dq_overlay.pop(cid, None)
+    return {
+        "counterparty": cid,
+        "dimension": dimension,
+        "by": operator_name,
+        "at": at,
+        "version": version,
+    }
+
+
 def reset() -> None:
     """Return to the seeded fixtures, drop corrections, and clear the runtime delta."""
+    if db.enabled():
+        db.wipe_runtime()
     load()
     _corrections.clear()
     _dq_overlay.clear()
-    _clear_runtime()
+    if db.enabled():
+        _seed_fixtures()
+    else:
+        _clear_runtime()
 
 
-def add_correction(entry: dict) -> None:
+def add_correction(entry: dict, actor: str | None = None) -> None:
     """Log a correction against a record."""
     _corrections.append(entry)
-    persist()
+    if db.enabled():
+        db.insert_correction(entry, actor=actor)
+    else:
+        persist()
 
 
 def corrections() -> list[dict]:

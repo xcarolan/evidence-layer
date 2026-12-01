@@ -250,8 +250,11 @@ because it reports per-call cost.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `EVIDENCE_ADMIN_KEY` | none | required for every mutating route; 503 if unset |
-| `EVIDENCE_PERSIST_DIR` | `data/` | directory for `runtime.json` (store delta) and `state.json` (kill switch) |
+| `DATABASE_URL` | unset | Postgres. Unset keeps the JSON snapshot and the admin key |
+| `EVIDENCE_ADMIN_KEY` | none | demo only: required for every mutating route; 503 if unset. Ignored when `DATABASE_URL` is set |
+| `EVIDENCE_BOOTSTRAP_EMAIL` / `EVIDENCE_BOOTSTRAP_PASSWORD` | none | first operator, created when the table is empty. No default |
+| `EVIDENCE_COOKIE_SECURE` | unset | `1` marks the session cookie Secure |
+| `EVIDENCE_PERSIST_DIR` | `data/` | directory for `runtime.json` (store delta) and `state.json` (kill switch) when there is no database |
 | `EVIDENCE_PROVIDER` | auto | `replay` \| `openrouter` \| `anthropic` |
 | `EVIDENCE_MODEL` | `anthropic/claude-sonnet-4.6` | producer model |
 | `EVIDENCE_VALIDATOR_MODEL` | = producer | Watson's model |

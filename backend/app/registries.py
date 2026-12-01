@@ -138,6 +138,7 @@ def entity_document(name: str) -> tuple[list[dict], str | None]:
         "date": date.today().isoformat(),
         "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik:010d}",
         "kind": "registry_extract",
+        "registration": f"{cik:010d}",
         "derived": True,
         "body": body,
     }], None
@@ -312,7 +313,7 @@ def ch_documents(name: str) -> tuple[list[dict], str | None]:
     docs.append({"title": f"Companies House register — {profile.get('company_name', name)} ({number})",
                  "issuer": "Companies House", "date": date.today().isoformat(),
                  "url": CH_PUBLIC.format(number=number), "kind": "registry_extract",
-                 "derived": True, "body": body})
+                 "registration": number, "derived": True, "body": body})
 
     items = (psc.get("items") or [])
     if items:
@@ -375,6 +376,7 @@ def _nzbn_api(name: str) -> tuple[list[dict], str | None]:
         "date": date.today().isoformat(),
         "url": f"https://www.nzbn.govt.nz/mynzbn/search/?q={nzbn}",
         "kind": "registry_extract",
+        "registration": nzbn,
         "derived": True,
         "method": "nzbn-api",
         "body": (f"New Zealand Business Number register (primary business data).\n"
@@ -446,6 +448,7 @@ def _nz_public_register(name: str) -> tuple[list[dict], str | None]:
             "date": date.today().isoformat(),
             "url": NZ_ENTITY_PAGE.format(number=number),
             "kind": "registry_extract",
+            "registration": number,
             "derived": True,
             "method": "public-register-html",
             "body": (f"Entry parsed from the public Companies Register search.\n"

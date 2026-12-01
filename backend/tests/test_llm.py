@@ -282,8 +282,9 @@ def _live_run(monkeypatch, checks):
     monkeypatch.setattr(llm, "propose", fake_propose)
     monkeypatch.setattr(llm, "validate_proposal", lambda anchors, entity, evidence, dims:
                         {"checks": checks, "usage": {}, "cost_usd": 0.01, "model": "watson"})
-    spec = runner.create_spec({"legal_name": "T"},
-                              [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    spec = runner.create_spec(
+        {"legal_name": "T", "jurisdiction": "GB", "registration": "08821407"},
+        [{"title": "Doc", "body": "x", "kind": "attestation"}])
     job = runner.create_job(spec["id"], mode="live")
     for _ in range(8):
         if runner.step(job["id"])["done"]:
@@ -397,7 +398,9 @@ def test_cost_comes_from_the_provider_not_from_a_guess(monkeypatch):
                         {"checks": {d: {"verdict": "confirmed", "reason": "ok"} for d in dims},
                          "usage": {}, "cost_usd": 0.0040, "model": "watson"})
 
-    spec = runner.create_spec({"legal_name": "T"}, [{"title": "Doc", "body": "x", "kind": "attestation"}])
+    spec = runner.create_spec(
+        {"legal_name": "T", "jurisdiction": "GB", "registration": "08821407"},
+        [{"title": "Doc", "body": "x", "kind": "attestation"}])
     job = runner.create_job(spec["id"], mode="live")
     for _ in range(8):
         result = runner.step(job["id"])

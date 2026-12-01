@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from . import disqualifiers, gate, llm, runner, store
+from . import db, disqualifiers, gate, llm, operators, runner, store
 from .scoring import ANCHOR_VERSION, MIN_COVERAGE, VERDICT_MEANINGS, assess, load_anchors
 
 BASE = Path(__file__).resolve().parents[2]
@@ -27,7 +28,24 @@ DATA = BASE / "data"
 ANCHORS = load_anchors(DATA / "anchors.json")
 DISQUALIFIERS = json.loads((DATA / "disqualifiers.json").read_text())
 
-app = FastAPI(title="Evidence Layer", version="1.0.0")
+def boot() -> None:
+    """Connect the reference deployment. A missing database leaves the demo path alone."""
+    if not db.enabled():
+        return
+    db.migrate()
+    operators.bootstrap()
+    store.reload_from_database()
+    runner.load_persisted()
+    _reload_publication()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    boot()
+    yield
+
+
+app = FastAPI(title="Evidence Layer", version="1.0.0", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=BASE / "frontend" / "static"), name="static")
 templates = Jinja2Templates(directory=str(BASE / "frontend" / "templates"))
 
@@ -57,7 +75,24 @@ def _load_state() -> dict:
 
 
 def _persist_state() -> None:
+    if db.enabled():
+        if STATE["suspension_log"]:
+            db.insert_publication(STATE["suspension_log"][-1])
+        return
     STATE_FILE.write_text(json.dumps(STATE, indent=2) + "\n")
+
+
+def _reload_publication() -> None:
+    """Rebuild the kill switch from the publication ledger."""
+    events = db.list_publication()
+    STATE.clear()
+    STATE.update(_default_state())
+    STATE["suspension_log"] = events
+    if events:
+        last = events[-1]
+        STATE["publication_suspended"] = bool(last["suspended"])
+        STATE["suspended_reason"] = last.get("reason")
+        STATE["suspended_at"] = last.get("at")
 
 
 STATE = _load_state()
@@ -122,11 +157,29 @@ ADMIN_KEY = os.getenv("EVIDENCE_ADMIN_KEY", "")
 
 
 def require_admin(x_admin_key: str | None = Header(default=None)) -> None:
-    """Mutating routes only. An unconfigured server never treats a missing key as a match."""
+    """Demo-mode key check. An unconfigured server never treats a missing key as a match."""
     if not ADMIN_KEY:
         raise HTTPException(status_code=503, detail="EVIDENCE_ADMIN_KEY not configured")
     if not x_admin_key or x_admin_key != ADMIN_KEY:
         raise HTTPException(status_code=403, detail="Invalid or missing X-Admin-Key header")
+
+
+def require_operator(request: Request, x_admin_key: str | None = Header(default=None)) -> dict | None:
+    """Who is allowed to mutate.
+
+    With Postgres, that is the signed-in operator. No operators configured is 503,
+    the same fail-closed claim as a missing admin key. A missing session is 401.
+    Without a database, the demo keeps the single admin key.
+    """
+    if db.enabled():
+        if operators.count() == 0:
+            raise HTTPException(status_code=503, detail="no operator configured")
+        operator = operators.from_request(request)
+        if not operator:
+            raise HTTPException(status_code=401, detail="sign in required")
+        return operator
+    require_admin(x_admin_key)
+    return None
 
 
 # ── pages ────────────────────────────────────────────────────────────────────
@@ -208,6 +261,60 @@ def corrections(request: Request):
 
 
 # ── api ──────────────────────────────────────────────────────────────────────
+@app.get("/healthz")
+def healthz():
+    """Liveness. With a database configured, a failed ping is 503."""
+    if db.enabled():
+        try:
+            db.ping()
+        except Exception:
+            raise HTTPException(status_code=503, detail="database unavailable")
+    return {"ok": True, "database": db.enabled()}
+
+
+@app.post("/api/login")
+def login(payload: dict, response: Response):
+    """Start an operator session. The demo path has no accounts."""
+    if not db.enabled():
+        raise HTTPException(status_code=404, detail="session auth is not configured")
+    if operators.count() == 0:
+        raise HTTPException(status_code=503, detail="no operator configured")
+    email = ((payload or {}).get("email") or "").strip()
+    password = (payload or {}).get("password") or ""
+    operator = operators.authenticate(email, password)
+    if not operator:
+        raise HTTPException(status_code=401, detail="invalid email or password")
+    token = operators.start_session(operator["id"])
+    secure = os.getenv("EVIDENCE_COOKIE_SECURE", "").lower() in {"1", "true", "yes"}
+    response.set_cookie(
+        operators.COOKIE, token,
+        httponly=True, samesite="lax", secure=secure,
+        max_age=14 * 24 * 3600, path="/",
+    )
+    return {"operator": {"name": operator["name"], "email": operator["email"]}}
+
+
+@app.post("/api/logout")
+def logout(request: Request, response: Response):
+    operators.end_session(request.cookies.get(operators.COOKIE, ""))
+    response.delete_cookie(operators.COOKIE, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/session")
+def session(request: Request):
+    """Who is signed in. The demo reports key mode and no operator."""
+    if not db.enabled():
+        return {"mode": "key", "operator": None}
+    operator = operators.from_request(request)
+    return {
+        "mode": "session",
+        "operator": (
+            {"name": operator["name"], "email": operator["email"]} if operator else None
+        ),
+    }
+
+
 @app.get("/api/anchor-version")
 def api_anchor_version():
     """The rubric in force. A consumer can check which anchors produced a score."""
@@ -265,14 +372,28 @@ def api_gate():
             "anchor_version": ANCHOR_VERSION}
 
 
-@app.post("/api/attest/{cid}/{dimension}", dependencies=[Depends(require_admin)])
-def attest(cid: str, dimension: str, payload: dict):
-    """The human gate. Records a named attestation; refuses an unnamed one."""
+@app.post("/api/attest/{cid}/{dimension}")
+def attest(cid: str, dimension: str, payload: dict,
+           operator: dict | None = Depends(require_operator)):
+    """The human gate. Records a named attestation; refuses an unnamed one.
+
+    With Postgres the name is the signed-in operator, and the write appends a
+    record version plus a ledger row. The demo still accepts ``by`` and does
+    not persist, so the fixture stays reproducible.
+    """
+    if dimension not in ANCHORS["dimensions"]:
+        raise HTTPException(404, "no such dimension")
+    if operator:
+        recorded = store.record_attestation(
+            cid, dimension, operator["name"], operator["id"],
+            note=(payload or {}).get("note"),
+        )
+        if recorded is None:
+            raise HTTPException(404, "No such counterparty")
+        return {"status": "recorded", **recorded}
     by = (payload or {}).get("by")
     if not by:
         raise HTTPException(422, "an attestation requires a named reviewer")
-    if dimension not in ANCHORS["dimensions"]:
-        raise HTTPException(404, "no such dimension")
     return {
         "status": "recorded",
         "counterparty": cid,
@@ -283,9 +404,9 @@ def attest(cid: str, dimension: str, payload: dict):
     }
 
 
-@app.post("/api/suspend", dependencies=[Depends(require_admin)])
-def suspend(payload: dict):
-    """C10 — suspend publication. Recorded with a reason and a timestamp."""
+@app.post("/api/suspend")
+def suspend(payload: dict, operator: dict | None = Depends(require_operator)):
+    """C10 — suspend publication. Recorded with a reason, a timestamp, and who decided."""
     STATE["publication_suspended"] = bool((payload or {}).get("suspended", True))
     STATE["suspended_at"] = (payload or {}).get("at")
     STATE["suspended_reason"] = (payload or {}).get("reason")
@@ -294,6 +415,7 @@ def suspend(payload: dict):
             "suspended": STATE["publication_suspended"],
             "reason": STATE["suspended_reason"],
             "at": STATE["suspended_at"],
+            "actor": operator["name"] if operator else None,
         }
     )
     _persist_state()
@@ -310,7 +432,8 @@ def admin_page(request: Request):
         request, "admin.html",
         {"specs": runner.SPECS, "jobs": list(runner.JOBS.values())[::-1],
          "stages": runner.STAGES, "labels": runner.STAGE_LABELS,
-         "state": STATE, "anchor_version": ANCHOR_VERSION},
+         "state": STATE, "anchor_version": ANCHOR_VERSION,
+         "session_auth": db.enabled()},
     )
 
 
@@ -328,11 +451,15 @@ def admin_jobs():
     return {"jobs": list(runner.JOBS.values())[::-1]}
 
 
-@app.post("/api/admin/jobs", dependencies=[Depends(require_admin)])
-def admin_create_job(payload: dict):
-    """Queue a job. Mode defaults to replay unless a runtime spec is being run live."""
+@app.post("/api/admin/jobs")
+def admin_create_job(payload: dict, operator: dict | None = Depends(require_operator)):
+    """Queue a job. Mode defaults to replay unless a runtime spec is being run live.
+
+    The actor is the signed-in operator when accounts are on. The request body
+    does not get to choose that name.
+    """
     spec_id = (payload or {}).get("spec_id")
-    actor = (payload or {}).get("actor") or "operator"
+    actor = operator["name"] if operator else ((payload or {}).get("actor") or "operator")
     try:
         job = runner.create_job(spec_id, actor)
     except KeyError:
@@ -343,9 +470,9 @@ def admin_create_job(payload: dict):
     return job
 
 
-@app.post("/api/admin/counterparties/{cid}/disqualifiers",
-          dependencies=[Depends(require_admin)])
-def admin_add_disqualifier(cid: str, payload: dict):
+@app.post("/api/admin/counterparties/{cid}/disqualifiers")
+def admin_add_disqualifier(cid: str, payload: dict,
+                           operator: dict | None = Depends(require_operator)):
     """C7 + C2 at the write path: a finding is admitted only with an official source.
 
     This is the only route that can make an assessment adverse, so it is where the tier
@@ -359,18 +486,26 @@ def admin_add_disqualifier(cid: str, payload: dict):
     payload = payload or {}
     sources = [s for s in (payload.get("sources") or []) if isinstance(s, str)]
     evidence = {eid: store.evidence(eid) for eid in sources}
+    verified_by = payload.get("verified_by") or None
+    if operator:
+        # A verifier is the person signed in. Another name does not stick.
+        if verified_by and verified_by != operator["name"]:
+            raise HTTPException(422, "verified_by must be the signed-in operator")
+        if verified_by:
+            verified_by = operator["name"]
     candidate = {
         "class": (payload.get("class") or "").strip(),
         "basis": (payload.get("basis") or "").strip(),
         "sources": sources,
-        "verified_by": payload.get("verified_by") or None,
+        "verified_by": verified_by,
         "verified_at": payload.get("verified_at") or None,
     }
     problems = disqualifiers.validate_candidate(candidate, evidence)
     if problems:
         raise HTTPException(422, "; ".join(problems))
     updated = store.set_disqualifiers(
-        cid, [*(rec.get("disqualifier_candidates") or []), candidate]
+        cid, [*(rec.get("disqualifier_candidates") or []), candidate],
+        actor=operator["name"] if operator else None,
     )
     a = assess(updated, ANCHORS)
     return {
@@ -381,8 +516,8 @@ def admin_add_disqualifier(cid: str, payload: dict):
     }
 
 
-@app.post("/api/admin/entities", dependencies=[Depends(require_admin)])
-def admin_create_entity(payload: dict):
+@app.post("/api/admin/entities")
+def admin_create_entity(payload: dict, operator: dict | None = Depends(require_operator)):
     """Add a counterparty and its evidence at runtime — the real-company path.
 
     Documents are supplied, not fetched: the demo makes no claim it cannot cite.
@@ -401,8 +536,8 @@ def admin_create_entity(payload: dict):
     return spec
 
 
-@app.post("/api/admin/jobs/{job_id}/step", dependencies=[Depends(require_admin)])
-def admin_step(job_id: str):
+@app.post("/api/admin/jobs/{job_id}/step")
+def admin_step(job_id: str, operator: dict | None = Depends(require_operator)):
     """Advance a job by exactly one stage and return the event it produced."""
     try:
         return runner.step(job_id)
@@ -410,8 +545,8 @@ def admin_step(job_id: str):
         raise HTTPException(404, f"No such job: {job_id}")
 
 
-@app.post("/api/admin/reset", dependencies=[Depends(require_admin)])
-def admin_reset():
+@app.post("/api/admin/reset")
+def admin_reset(operator: dict | None = Depends(require_operator)):
     """Return the demo to its seeded state, clearing the persisted runtime delta."""
     runner.reset()
     return {"status": "reset", "counterparties": len(store.all_records())}

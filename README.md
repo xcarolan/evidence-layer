@@ -8,7 +8,7 @@ published figure is reproducible from the fixtures in this repository.
 
 ## Running it
 
-It is a normal web application — something has to execute it. Two ways:
+It is a normal web application — something has to execute it. Three ways:
 
 **Locally** (Python 3.10+, nothing else — no database, no keys, no network):
 
@@ -18,21 +18,107 @@ cd evidence-layer
 ./run.sh
 ```
 
-Then open <http://127.0.0.1:8080>. `run.sh` creates a virtualenv, installs four dependencies, and starts the
+Then open <http://127.0.0.1:8080>. `run.sh` creates a virtualenv, installs dependencies, and starts the
 server. If the port is busy: `PORT=8081 ./run.sh`. It generates and prints an admin key for that run — there is no
-default, because a default key is the same as no authentication.
+default, because a default key is the same as no authentication. This path does not use a database.
 
-**In a container:**
+**On one host** (Postgres, named operators, live research that survives a restart). Copy `.env.example` to
+`.env`, set `EVIDENCE_BOOTSTRAP_EMAIL` and `EVIDENCE_BOOTSTRAP_PASSWORD`, then:
+
+```bash
+docker compose up -d
+```
+
+Open <http://127.0.0.1:8080> and sign in at `/admin`. What that process actually does is the next section.
+`./run.sh` remains the no-database demo.
+
+**In a container, without the database:**
 
 ```bash
 docker build -t evidence-layer .
 docker run --rm -p 8080:8080 -e EVIDENCE_ADMIN_KEY="$(openssl rand -hex 16)" evidence-layer
 ```
 
-Stop either with Ctrl-C. The fixtures stay read-only and reproducible; runtime state (console-added
-records, corrections, and the kill-switch decision) is written to `data/runtime.json` and
-`data/state.json` — both gitignored — and survives a restart. The reset button on `/admin` returns to
-the seeded state and clears those files.
+Stop `./run.sh` and the one-shot container with Ctrl-C. Stop the host deployment with `docker compose down`.
+The database volume survives that. `docker compose down -v` deletes it.
+
+On the demo path, runtime state (console-added records, corrections, and the kill-switch decision) is written
+to `data/runtime.json` and `data/state.json` — both gitignored — and survives a restart. In-flight jobs and
+attestations on that path do not. The reset button on `/admin` returns to the seeded fixtures and clears
+the runtime delta. The fixtures themselves stay read-only.
+
+---
+
+## The reference deployment
+
+`./run.sh` is the demo. It keeps a JSON snapshot and a single admin key, and it needs no database. The
+reference deployment is the same application with `DATABASE_URL` set. `docker compose up -d` is that
+deployment on one machine. It does not add a second product, a tenant per customer, or another orchestrator.
+
+### Store
+
+With a database, each change appends a `record_versions` row. The record a page reads is the latest version.
+Nothing updates an old version in place. Fixture files under `data/` are never written.
+
+Attestations, kill-switch decisions, specs, and jobs are rows in the same database. A restart resumes a job
+at the stage it had reached, instead of dropping it. `reset()` deletes the runtime rows and leaves the
+fixture seed (`reason = seed` on the version table, `source = fixture` on evidence).
+
+Without `DATABASE_URL`, none of that connects. The process keeps using `runtime.json` and `state.json`.
+
+The schema is `backend/sql/001_init.sql`. It is applied on startup. There is no migration tool.
+
+### Operators
+
+Mutating routes require a signed-in operator. `POST /api/login` sets a session cookie named
+`evidence_session`. The cookie is `HttpOnly` and `SameSite=Lax`. Set `EVIDENCE_COOKIE_SECURE=1` when a
+reverse proxy terminates TLS, so the cookie is also `Secure`. On localhost over plain HTTP, leave it unset
+or the browser will not send it.
+
+The actor on a job, the reviewer on an attestation, and the verifier on a finding are the signed-in
+operator. The request body does not get to choose those names. Sending someone else's name on a finding is
+refused (422). Leaving the verifier empty is still allowed: the finding is admitted and the verdict stays
+`PENDING_VERIFICATION` until that same person verifies it, with a timestamp.
+
+No operator configured returns **503**. A missing session returns **401**. The first account is created from
+`EVIDENCE_BOOTSTRAP_EMAIL` and `EVIDENCE_BOOTSTRAP_PASSWORD` only when the operators table is empty. There
+is no default password in the image. If those two variables are empty, every mutation returns 503. Sign in
+at `/admin`. `EVIDENCE_BOOTSTRAP_NAME` is optional. It defaults to the part of the email before `@`.
+
+The demo path is unchanged. `./run.sh` prints an `EVIDENCE_ADMIN_KEY` for that process, and mutating routes
+require the `X-Admin-Key` header. An unset key is 503. A wrong key is 403. That header is ignored once
+`DATABASE_URL` is set.
+
+### Live publish
+
+A live run whose registration is still the placeholder (`—`, blank, or `unknown`) is refused at publish,
+unless a `registry_extract` document bound a number. The bound value is a Companies House company number,
+an EDGAR CIK, or an NZBN, taken from the extract. It is written onto the record, and then the record
+publishes. A live run that already carries a real registration keeps it.
+
+Replay of the shipped fixtures does not pass through this check. Those specs are not live runs.
+
+### One host
+
+`docker-compose.yml` starts two services:
+
+- Postgres 16, with a named volume, not published to the host.
+- The app, built from the `Dockerfile`, listening on `127.0.0.1:8080` only.
+
+Put the host's existing reverse proxy in front of that port for TLS. Do not publish Postgres.
+
+`GET /healthz` is open. It returns `{"ok": true, "database": true}` when the database answers, and 503
+when a configured database does not. With no `DATABASE_URL` it reports `database: false` and stays 200,
+because the demo has nothing to ping.
+
+Provider keys stay in `.env`, which Compose interpolates into the app container. Copy them from
+`.env.example`: `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`, plus `TAVILY_API_KEY`,
+`COMPANIES_HOUSE_API_KEY`, and `NZBN_API_KEY` when Sherlock should research a real company. None of them
+are baked into the image. With no model key, a runtime spec falls back to replay.
+
+CI (`.github/workflows/ci.yml`) runs the suite on Python 3.10 and 3.12 against a disposable Postgres, then
+`scripts/gate.py`. The demo tests never see `DATABASE_URL`. The Postgres tests run only when
+`EVIDENCE_TEST_DATABASE_URL` names a database they are allowed to empty. They delete every row.
 
 ---
 
@@ -85,7 +171,7 @@ the only difference is a human name and a timestamp.
 | C6 | Evidence sufficiency | A dimension with no source is refused a number, not scored zero |
 | C7 | Source tiers | Enforced at the only write path that can create a finding: a class requiring an official record is refused (422) without one |
 | C8 | Corrections log | Dated, attributed, versioned rather than overwritten |
-| C9 | Per-route authorisation | Mutating routes need `X-Admin-Key`; an unconfigured server returns 503, not "allow" |
+| C9 | Per-route authorisation | Mutating routes need a signed-in operator when `DATABASE_URL` is set, or `X-Admin-Key` on the demo path. An unconfigured server returns 503, not "allow" |
 | C10 | Kill switch | Served output withheld — verdict, score, dimensions, findings — without touching stored data, with the decision recorded |
 | C11 | Run traceability | Every record carries run id, trace id, model, cost, a prompt version derived from the prompt text, and the rubric fingerprint |
 
@@ -130,16 +216,19 @@ data/                     anchors, disqualifier rules, gate baseline, failure re
   counterparties/         10 synthetic records
   evidence/               26 synthetic source documents
 backend/
+  sql/001_init.sql        the Postgres schema, applied on startup
   app/scoring.py          deterministic scorer, mechanical procedures — the piece that must be right
-  app/store.py            record store — fixtures in memory, runtime delta persisted as JSON
+  app/store.py            fixtures in memory; JSON snapshot, or append-only Postgres versions
+  app/db.py               connections, versions, jobs, sessions
+  app/operators.py        accounts, scrypt passwords, the session cookie
   app/runner.py           run engine: six stages, one call at a time
   app/llm.py              provider transport, citation fence, Watson prompt
   app/disqualifiers.py    C7: the source-tier rule at the finding write path
   app/gate.py             the rubric fingerprint a run may start under
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
-  app/main.py             FastAPI: 8 pages, 14 API routes
-  tests/                  128 tests
+  app/main.py             FastAPI pages and API, including /healthz and /api/login
+  tests/                  the demo suite, plus Postgres tests when a disposable database is set
 frontend/
   templates/              Jinja2
   static/style.css        one stylesheet, no build step
@@ -150,7 +239,8 @@ docs/
 scripts/
   gate.py                 run the regression gate; exits non-zero on failure (CI calls this)
   measure_repro.py        re-runs the F10 reproducibility measurement (spends money, not a test)
-.github/workflows/ci.yml  tests on 3.10 and 3.12, then the gate
+docker-compose.yml        Postgres 16 and the app, bound to 127.0.0.1:8080
+.github/workflows/ci.yml  tests on 3.10 and 3.12 against a disposable Postgres, then the gate
 ```
 
 Six stages, in this order: **research → propose → validate → compute → review → publish**.
@@ -160,8 +250,8 @@ scoring so a refused finding is never turned into a number.
 
 The console at `/admin` is the operator surface: it takes a specification, walks it through
 research → propose → validate → compute → review → publish one stage per request, and appends
-the resulting record to the store. Running a counterparty mutates state, so those routes
-require the admin key.
+the resulting record to the store. Running a counterparty mutates state. On the demo path those
+routes require the admin key. On the reference deployment they require the signed-in operator.
 
 ### Where evidence comes from
 
@@ -206,9 +296,10 @@ cd backend && ../.venv/bin/python -m pytest tests/ -q
 ```
 
 The suite covers the scorer (anchor arithmetic, evidence refusal, verdict precedence, coverage floor, the
-mechanical procedure and its refusal cases), the finding write path (C7 on the corpus and through the API), and
-the HTTP layer (auth on mutations, the fail-closed gate as served, the gate result, the withholding switch, the
-coverage ledger). The golden-anchor test is the same gate the running app reports on `/controls` and
+mechanical procedure and its refusal cases), the finding write path (C7 on the corpus and through the API), the
+HTTP layer (auth on mutations, the fail-closed gate as served, the gate result, the withholding switch, the
+coverage ledger), and — when `EVIDENCE_TEST_DATABASE_URL` points at a disposable database — versions, sessions,
+and job resume. The golden-anchor test is the same gate the running app reports on `/controls` and
 `scripts/gate.py` runs in CI — if a change moves CP-0001 or CP-0002 outside ±0.3, the test, the page and the build
 all fail.
 
@@ -223,9 +314,10 @@ not a test.
   run — the demo stays reproducible with no keys or network. The research stage itself is implemented (registries
   plus Sherlock web search, see "Where evidence comes from") and runs when a record is driven from `/admin` with
   the relevant keys.
-- Durable run history and attestations. Published records, runtime evidence, corrections and the
-  kill-switch decision survive a restart (see `data/runtime.json` and `data/state.json`); in-flight
-  jobs, the specs that produced them, and attestations are still in memory and are lost on restart.
+- Durable run history on the demo path. `./run.sh` keeps published records, runtime evidence,
+  corrections and the kill-switch decision in `data/runtime.json` and `data/state.json`. In-flight
+  jobs and attestations on that path are still in memory. `docker compose up -d` is the path that
+  appends versions, persists attestations, and resumes a job after a restart.
 - Guaranteed validator reproducibility. The validator is pinned — temperature 0 and a fixed seed — and re-measured
   3/3 identical on identical input, but a provider can still route to a different backend, so determinism is
   best-effort, not contractual, and flags stay triage-only.

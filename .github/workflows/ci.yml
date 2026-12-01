@@ -11,6 +11,20 @@ jobs:
     strategy:
       matrix:
         python: ["3.10", "3.12"]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: evidence
+          POSTGRES_PASSWORD: evidence
+          POSTGRES_DB: evidence
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U evidence -d evidence"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -24,6 +38,8 @@ jobs:
         env:
           # Fixed, not because it is secret, but because the auth tests assert the 403 path.
           EVIDENCE_ADMIN_KEY: ci-key
+          # Disposable database. The postgres tests empty it. The demo tests ignore it.
+          EVIDENCE_TEST_DATABASE_URL: postgresql://evidence:evidence@localhost:5432/evidence
         run: python -m pytest backend/tests -q
 
       # C3: the gate is a check, not a memory. This is the same call /api/gate serves.

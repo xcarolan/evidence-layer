@@ -1,0 +1,60 @@
+# One host. Postgres is not published. The app listens on localhost only;
+# the host's reverse proxy terminates TLS.
+#
+#   cp .env.example .env    # set EVIDENCE_BOOTSTRAP_EMAIL and EVIDENCE_BOOTSTRAP_PASSWORD
+#   docker compose up -d
+#
+# Compose reads .env for the ${...} values below. An empty bootstrap password
+# leaves the operator table empty, and every mutation returns 503.
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: evidence
+      POSTGRES_PASSWORD: evidence
+      POSTGRES_DB: evidence
+    volumes:
+      - evidence-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evidence -d evidence"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://evidence:evidence@postgres:5432/evidence
+      EVIDENCE_BOOTSTRAP_EMAIL: ${EVIDENCE_BOOTSTRAP_EMAIL:-}
+      EVIDENCE_BOOTSTRAP_PASSWORD: ${EVIDENCE_BOOTSTRAP_PASSWORD:-}
+      EVIDENCE_BOOTSTRAP_NAME: ${EVIDENCE_BOOTSTRAP_NAME:-}
+      EVIDENCE_COOKIE_SECURE: ${EVIDENCE_COOKIE_SECURE:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      EVIDENCE_PROVIDER: ${EVIDENCE_PROVIDER:-openrouter}
+      EVIDENCE_MODEL: ${EVIDENCE_MODEL:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      COMPANIES_HOUSE_API_KEY: ${COMPANIES_HOUSE_API_KEY:-}
+      COMPANIES_HOUSE_ENV: ${COMPANIES_HOUSE_ENV:-live}
+      NZBN_API_KEY: ${NZBN_API_KEY:-}
+      EVIDENCE_SEED: ${EVIDENCE_SEED:-0}
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  evidence-pg:

@@ -5,11 +5,16 @@ It covers authentication, error codes and worked examples. It does **not** expla
 pipeline is shaped as it is — `ARCHITECTURE.md` does — and it does not define the payload
 shapes in full; `DATA_MODEL.md` does.
 
-Two surfaces: HTML pages for a human, JSON for a program. Eight pages, fourteen API routes.
+Two surfaces: HTML pages for a human, JSON for a program. Eight pages. The JSON routes are listed below.
 
-Authentication: routes marked **admin** require `X-Admin-Key` equal to `EVIDENCE_ADMIN_KEY`.
-If that variable is unset the route returns **503** rather than treating a missing key as a
-match. A wrong or missing key returns **403**.
+Authentication has two modes. Without `DATABASE_URL`, routes marked **admin** require
+`X-Admin-Key` equal to `EVIDENCE_ADMIN_KEY`. If that variable is unset the route returns
+**503** rather than treating a missing key as a match. A wrong or missing key returns **403**.
+
+With `DATABASE_URL`, the same routes require a signed-in operator (`POST /api/login`,
+cookie `evidence_session`). No operator configured is **503**. A missing session is **401**.
+The request body does not choose the actor, the reviewer, or the verifier — those names
+are the signed-in operator. `GET /healthz` is open and checks the database.
 
 ## Pages
 
@@ -28,6 +33,10 @@ match. A wrong or missing key returns **403**.
 
 | Method | Path | Auth | Returns |
 |---|---|---|---|
+| GET | `/healthz` | — | `{ok, database}` — 503 when the configured database does not answer |
+| POST | `/api/login` | — | start a session when `DATABASE_URL` is set; 404 on the demo path |
+| POST | `/api/logout` | — | end the session |
+| GET | `/api/session` | — | `{mode, operator}` |
 | GET | `/api/anchor-version` | — | `{version, dimensions}` — the rubric in force |
 | GET | `/api/counterparties` | — | `{counterparties: [...]}` — list view |
 | GET | `/api/counterparty/{cid}` | — | one counterparty with scored dimensions |
@@ -38,7 +47,7 @@ match. A wrong or missing key returns **403**.
 | GET | `/admin` | — | the console page |
 | GET | `/api/admin/specs` | — | `{specs, stages, labels, live_available, provider, model}` |
 | GET | `/api/admin/jobs` | — | `{jobs: [...]}` newest first |
-| POST | `/api/admin/jobs` | admin | create a job: `{spec_id, mode?}` |
+| POST | `/api/admin/jobs` | admin | create a job: `{spec_id}`. `actor` in the body is ignored when a session is in force |
 | POST | `/api/admin/entities` | admin | create a counterparty: `{entity, documents?, research?}` |
 | POST | `/api/admin/counterparties/{cid}/disqualifiers` | admin | write a finding: `{class, basis, sources, verified_by?, verified_at?}` — 422 without an official record |
 | POST | `/api/admin/jobs/{job_id}/step` | admin | advance one stage: `{job, event, done}` |

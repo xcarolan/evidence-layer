@@ -12,11 +12,12 @@ not a live inference.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import gate, store
+from . import db, gate, store
 from . import llm, researcher
 from .scoring import (
     ANCHOR_VERSION,
@@ -43,11 +44,56 @@ STAGE_LABELS = {
 SPECS: list[dict] = json.loads((BASE / "data" / "specs.json").read_text())
 JOBS: dict[str, dict] = {}
 
+_UNBOUND_REGISTRATION = {"", "—", "-", "–", "unknown", "n/a", "na"}
+_REGISTRATION_PATTERNS = (
+    re.compile(r"Company number:\s*([A-Za-z0-9]+)", re.IGNORECASE),
+    re.compile(r"Central Index Key \(CIK\):\s*(\d+)", re.IGNORECASE),
+    re.compile(r"NZBN:\s*(\d{13})"),
+)
+
 
 # ── specifications ───────────────────────────────────────────────────────────
 def spec(spec_id: str) -> dict | None:
     """The spec with this id, or None."""
     return next((s for s in SPECS if s["id"] == spec_id), None)
+
+
+def registration_is_unbound(value: str | None) -> bool:
+    """True when the record has no real registration number."""
+    return (value or "").strip().lower() in _UNBOUND_REGISTRATION
+
+
+def registration_from_extract(doc: dict) -> str | None:
+    """A registration number a registry extract actually bound, or None."""
+    explicit = (doc.get("registration") or "").strip()
+    if explicit and not registration_is_unbound(explicit):
+        return explicit
+    body = doc.get("body") or ""
+    for pattern in _REGISTRATION_PATTERNS:
+        match = pattern.search(body)
+        if match:
+            return match.group(1)
+    return None
+
+
+def bind_registration(spec_dict: dict) -> str | None:
+    """The registration to publish.
+
+    A number the operator already supplied is kept. A placeholder is replaced by
+    the number on a ``registry_extract`` document. None means a live publish
+    must refuse: nothing bound the record to a legal entity.
+    """
+    current = (spec_dict.get("registration") or "").strip()
+    if not registration_is_unbound(current):
+        return current
+    for eid in spec_dict.get("document_ids") or []:
+        doc = store.evidence(eid)
+        if not doc or doc.get("kind") != "registry_extract":
+            continue
+        number = registration_from_extract(doc)
+        if number:
+            return number
+    return None
 
 
 def _next_id() -> str:
@@ -88,6 +134,7 @@ def create_job(spec_id: str, actor: str = "operator", mode: str | None = None) -
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     JOBS[job["id"]] = job
+    _save(job)
     return job
 
 
@@ -129,6 +176,8 @@ def create_spec(entity: dict, documents: list[dict] | None = None,
         "document_ids": ids,
     }
     SPECS.append(spec_dict)
+    if db.enabled():
+        db.save_spec(spec_dict)
     return spec_dict
 
 
@@ -143,6 +192,35 @@ def _event(job: dict, stage: str, detail: str, ok: bool = True, **extra) -> dict
     }
     job["events"].append(ev)
     return ev
+
+
+def _save(job: dict, spec_dict: dict | None = None) -> None:
+    """Keep the job, and the spec it is mutating, across a restart."""
+    JOBS[job["id"]] = job
+    if not db.enabled():
+        return
+    db.save_job(job)
+    if spec_dict is not None:
+        db.save_spec(spec_dict)
+
+
+def _replace_spec(body: dict) -> None:
+    for index, existing in enumerate(SPECS):
+        if existing["id"] == body["id"]:
+            SPECS[index] = body
+            return
+    SPECS.append(body)
+
+
+def load_persisted() -> None:
+    """Reload jobs and runtime specs from Postgres. No-op without a database."""
+    if not db.enabled():
+        return
+    for body in db.load_specs():
+        _replace_spec(body)
+    JOBS.clear()
+    for body in db.load_jobs():
+        JOBS[body["id"]] = body
 
 
 def step(job_id: str) -> dict:
@@ -161,11 +239,11 @@ def step(job_id: str) -> dict:
         if job["mode"] == "live" and s.get("research"):
             if not researcher.available():
                 job["status"] = "failed"
-                return {"job": job,
-                        "event": _event(job, stage,
-                                        "research requested but no search provider is configured "
-                                        "(TAVILY_API_KEY)", ok=False),
-                        "done": True}
+                ev = _event(job, stage,
+                            "research requested but no search provider is configured "
+                            "(TAVILY_API_KEY)", ok=False)
+                _save(job, s)
+                return {"job": job, "event": ev, "done": True}
             found = researcher.research(s, ANCHORS)
             ids = []
             for i, doc in enumerate(found["documents"], start=1):
@@ -208,9 +286,9 @@ def step(job_id: str) -> dict:
                 res = llm.propose(ANCHORS, s, docs, dims=asked)
             except llm.ProposalError as e:
                 job["status"] = "failed"
-                return {"job": job,
-                        "event": _event(job, stage, f"proposal refused: {e}", ok=False),
-                        "done": True}
+                ev = _event(job, stage, f"proposal refused: {e}", ok=False)
+                _save(job, s)
+                return {"job": job, "event": ev, "done": True}
 
             # Take the model's anchors and summaries; keep the record shape the scorer expects.
             s["dimensions"] = {
@@ -289,9 +367,9 @@ def step(job_id: str) -> dict:
             except llm.ProposalError as e:
                 # A validator that cannot run must not silently pass the producer's work.
                 job["status"] = "failed"
-                return {"job": job,
-                        "event": _event(job, stage, f"validation could not run: {e}", ok=False),
-                        "done": True}
+                ev = _event(job, stage, f"validation could not run: {e}", ok=False)
+                _save(job, s)
+                return {"job": job, "event": ev, "done": True}
 
             checks = check["checks"]
             downgraded, upheld = [], []
@@ -352,8 +430,21 @@ def step(job_id: str) -> dict:
         ev = _event(job, stage, detail, pending=pending)
 
     elif stage == "publish":
+        if job["mode"] == "live":
+            bound = bind_registration(s)
+            if bound is None:
+                job["status"] = "failed"
+                ev = _event(
+                    job, stage,
+                    "refused: a live record needs a registration number bound by a "
+                    "registry extract before it can publish",
+                    ok=False,
+                )
+                _save(job, s)
+                return {"job": job, "event": ev, "done": True}
+            s["registration"] = bound
         rec = _to_record(job, s)
-        store.add(rec)
+        store.add(rec, actor=job.get("actor"))
         job["record_id"] = rec["id"]
         a = assess(rec, ANCHORS)
         detail = f"published as {rec['id']} · {a['verdict']}"
@@ -367,6 +458,7 @@ def step(job_id: str) -> dict:
         job["status"] = "complete"
     else:
         job["status"] = "running"
+    _save(job, s)
     return {"job": job, "event": ev, "done": job["status"] == "complete"}
 
 
@@ -440,5 +532,6 @@ def reset() -> None:
     """Drop jobs and runtime counterparties; return to the seeded fixtures."""
     JOBS.clear()
     store.reset()
-    # Drop counterparties added at runtime; the fixture specs stay.
-    SPECS[:] = [s for s in SPECS if not s.get("live")]
+    SPECS[:] = json.loads((BASE / "data" / "specs.json").read_text())
+    if db.enabled():
+        db.clear_jobs_and_specs()
