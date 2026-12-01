@@ -235,7 +235,7 @@ def _call_openrouter(system: str, user: str, model: str) -> dict:
 
 
 def propose(anchors: dict, entity: dict, evidence: list[dict],
-            dims: list[str] | None = None) -> dict:
+            dims: list[str] | None = None, feedback: dict | None = None) -> dict:
     """One live proposal over the dimensions that actually have qualifying evidence.
 
     A dimension with no qualifying evidence is never put to the model — the caller sets it
@@ -254,6 +254,16 @@ def propose(anchors: dict, entity: dict, evidence: list[dict],
 
     model = DEFAULT_MODEL
     prompt = build_prompt(anchors, entity, evidence, asked)
+    if feedback:
+        notes = "\n".join(f"- {d}: {r}" for d, r in feedback.items())
+        prompt = (
+            prompt
+            + "\n\nA prior version of your answer was refused by an independent validator. "
+            "Re-read the evidence and claim only what it actually establishes: choose a lower "
+            "anchor if you over-reached, claim fewer facts if the evidence does not establish "
+            "them, or return null / omit if nothing is supported.\nRefusals:\n"
+            + notes
+        )
     allowed_by_dim = {d: {e["id"] for e in cov[d]} for d in asked}
     attempts = []
 

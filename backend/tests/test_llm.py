@@ -216,7 +216,7 @@ def test_watson_downgrades_an_anchor_it_cannot_confirm(monkeypatch):
     monkeypatch.setattr(llm, "available", lambda: True)
     monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
                         {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
-    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None, feedback=None: {
         "dimensions": {d: {"score": 1, "confidence": "high", "summary": "looks fine", "sources": ["EV-1"]}
                        for d in dims},
         "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
@@ -244,7 +244,7 @@ def test_watson_confirmations_survive(monkeypatch):
     monkeypatch.setattr(llm, "available", lambda: True)
     monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
                         {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
-    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None, feedback=None: {
         "dimensions": {d: {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
                        for d in dims},
         "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
@@ -267,7 +267,7 @@ def _live_run(monkeypatch, checks):
     monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
                         {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
 
-    def fake_propose(anchors, entity, evidence, dims=None):
+    def fake_propose(anchors, entity, evidence, dims=None, feedback=None):
         out = {}
         for d in dims:
             if anchors["dimensions"][d].get("mechanical"):
@@ -321,7 +321,7 @@ def test_a_validator_that_cannot_run_fails_the_job(monkeypatch):
     monkeypatch.setattr(llm, "available", lambda: True)
     monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
                         {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
-    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None, feedback=None: {
         "dimensions": {d: {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
                        for d in dims},
         "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
@@ -388,7 +388,7 @@ def test_cost_comes_from_the_provider_not_from_a_guess(monkeypatch):
     monkeypatch.setattr(llm, "available", lambda: True)
     monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
                         {d: [{"id": "EV-1", "kind": "x"}] for d in anchors["dimensions"]})
-    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None: {
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None, feedback=None: {
         "dimensions": {d: {"score": 1, "confidence": "high", "summary": "ok", "sources": ["EV-1"]}
                        for d in dims},
         "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {},
@@ -479,3 +479,44 @@ def test_live_calls_are_pinned_for_reproducibility(monkeypatch):
     llm._call_openrouter("sys", "user", "test/model")
     assert captured["payload"]["temperature"] == 0
     assert captured["payload"]["seed"] == llm.DETERMINISTIC_SEED
+
+def test_refused_anchor_is_reanchored_to_a_supportable_score(monkeypatch):
+    """A refused over-reach gets one bounded chance to land a lower, supportable anchor."""
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] if d == "financial_stability" else []
+                         for d in anchors["dimensions"]})
+
+    propose_calls = {"n": 0}
+    def fake_propose(anchors, entity, evidence, dims=None, feedback=None):
+        propose_calls["n"] += 1
+        score = 0 if feedback else 2   # re-anchor lands one lower
+        return {"dimensions": {d: {"score": score, "confidence": "high", "summary": "s",
+                                   "sources": ["EV-1"]} for d in (dims or [])},
+                "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {},
+                "cost_usd": 0.01, "evidence_ids": ["EV-1"]}
+
+    monkeypatch.setattr(llm, "propose", fake_propose)
+
+    validate_calls = {"n": 0}
+    def fake_validate(anchors, entity, evidence, dims):
+        validate_calls["n"] += 1
+        verdict = "unsupported" if validate_calls["n"] == 1 else "confirmed"
+        reason = "over-reached" if validate_calls["n"] == 1 else "supported"
+        return {"checks": {d: {"verdict": verdict, "reason": reason} for d in dims},
+                "usage": {}, "cost_usd": 0.01, "model": "watson"}
+
+    monkeypatch.setattr(llm, "validate_proposal", fake_validate)
+
+    spec = runner.create_spec({"legal_name": "T"},
+                              [{"title": "Doc", "body": "x", "kind": "audited_accounts"}])
+    job = runner.create_job(spec["id"], mode="live")
+    runner.step(job["id"]); runner.step(job["id"]); result = runner.step(job["id"])
+
+    # survived at the lower anchor instead of being nulled
+    assert spec["dimensions"]["financial_stability"]["score"] == 0
+    assert result["event"]["ok"] is True
+    assert "re-anchored" in result["event"]["detail"]
+    assert propose_calls["n"] == 2
+    assert validate_calls["n"] == 2
+
