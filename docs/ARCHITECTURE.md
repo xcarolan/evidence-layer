@@ -284,6 +284,8 @@ because it reports per-call cost.
 | `EVIDENCE_VALIDATOR_MODEL` | = producer | Watson's model |
 | `EVIDENCE_MAX_TOKENS` | `2000` | per call |
 | `EVIDENCE_SEED` | `0` | fixed seed pinned with temperature 0 on live validator calls (best-effort reproducibility) |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | none | optional: both set turns on tracing of model calls, one trace per job. Sends prompts, including evidence text, and outputs to Langfuse |
+| `LANGFUSE_BASE_URL` | Langfuse Cloud (EU) | Langfuse region or self-hosted URL |
 | `EVIDENCE_CONTACT_EMAIL` | placeholder | SEC EDGAR User-Agent (SEC asks for a contact) |
 | `OPENROUTER_API_KEY` | none | enables live mode, reports cost |
 | `ANTHROPIC_API_KEY` | none | direct alternative, no cost reported |

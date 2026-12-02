@@ -42,6 +42,9 @@ services:
       COMPANIES_HOUSE_ENV: ${COMPANIES_HOUSE_ENV:-live}
       NZBN_API_KEY: ${NZBN_API_KEY:-}
       EVIDENCE_SEED: ${EVIDENCE_SEED:-0}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-https://cloud.langfuse.com}
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

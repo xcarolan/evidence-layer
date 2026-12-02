@@ -22,6 +22,8 @@ from pathlib import Path
 
 import httpx
 
+from . import tracing
+
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
 ANTHROPIC_VERSION = "2023-06-01"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
@@ -177,11 +179,12 @@ def validator_prompt_version() -> str:
 
 def _call(system: str, user: str, model: str) -> dict:
     p = provider()
-    if p == "openrouter":
-        return _call_openrouter(system, user, model)
-    if p == "anthropic":
-        return _call_anthropic(system, user, model)
-    raise ProposalError("no live provider configured")
+    calls = {"openrouter": _call_openrouter, "anthropic": _call_anthropic}
+    if p not in calls:
+        raise ProposalError("no live provider configured")
+    # Name the trace after the role, recognised by its system prompt.
+    role = "producer" if system == SYSTEM else "watson" if system == WATSON_SYSTEM else "classifier"
+    return tracing.traced(role, model, system, user, lambda: calls[p](system, user, model))
 
 
 def _call_anthropic(system: str, user: str, model: str) -> dict:
