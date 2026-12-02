@@ -238,6 +238,28 @@ def load_persisted() -> None:
         JOBS[body["id"]] = body
 
 
+def _watson_verdicts(spec_dict: dict, checks) -> dict[str, tuple[str, str]]:
+    """Watson's (verdict, reason) for every dimension that makes a claim.
+
+    Driven by the claims, not by the reply: a dimension Watson did not answer for, or
+    answered in the wrong shape, is ``insufficient``. Silence is not confirmation.
+    """
+    checks = checks if isinstance(checks, dict) else {}
+    out = {}
+    for dim, current in spec_dict["dimensions"].items():
+        # A mechanical dimension carries facts rather than a producer score, and it is
+        # validated too: the fence is on the claim, not on the shape it takes.
+        if current.get("score") is None and not (
+                current.get("facts") and ANCHORS["dimensions"].get(dim, {}).get("mechanical")):
+            continue
+        answer = checks.get(dim)
+        if isinstance(answer, dict) and answer.get("verdict"):
+            out[dim] = (str(answer["verdict"]).lower(), answer.get("reason", ""))
+        else:
+            out[dim] = ("insufficient", "The validator returned no verdict for this dimension.")
+    return out
+
+
 def step(job_id: str) -> dict:
     """Advance one stage. Returns the event, plus job state."""
     job = JOBS.get(job_id)
@@ -405,20 +427,11 @@ def step(job_id: str) -> dict:
             checks = check["checks"]
             cost = check.get("cost_usd") or 0.0
             upheld, refused = [], {}
-            for dim, verdict in list(checks.items()):
-                v = str((verdict or {}).get("verdict", "")).lower()
-                current = s["dimensions"].get(dim)
-                # A mechanical dimension carries facts rather than a producer score, and it
-                # is validated too: the fence is on the claim, not on the shape it takes.
-                if current is None:
-                    continue
-                if current.get("score") is None and not (
-                        current.get("facts") and ANCHORS["dimensions"].get(dim, {}).get("mechanical")):
-                    continue
+            for dim, (v, reason) in _watson_verdicts(s, checks).items():
                 if v == "confirmed":
                     upheld.append(dim)
                 else:
-                    refused[dim] = (v, (verdict or {}).get("reason", ""))
+                    refused[dim] = (v, reason)
 
             # Re-anchor: one bounded chance for the producer to land a supportable claim
             # rather than the over-reached anchor Watson refused. Fail closed only at the end.
@@ -450,20 +463,20 @@ def step(job_id: str) -> dict:
                         re_check = None
                     if re_check:
                         cost += re_check.get("cost_usd") or 0.0
-                        for dim, verdict in (re_check.get("checks") or {}).items():
-                            v = str((verdict or {}).get("verdict", "")).lower()
-                            current = s["dimensions"].get(dim)
-                            if current is None:
-                                continue
-                            if current.get("score") is None and not (
-                                    current.get("facts") and ANCHORS["dimensions"].get(dim, {}).get("mechanical")):
+                        answers = re_check.get("checks")
+                        for dim, (v, reason) in _watson_verdicts(s, answers).items():
+                            # A confirmed dimension that was not re-proposed has not
+                            # changed, so silence about it this time withdraws nothing.
+                            if dim in upheld and dim not in answers:
                                 continue
                             if v == "confirmed":
                                 if dim not in upheld:
                                     upheld.append(dim)
                                 refused.pop(dim, None)
                             else:
-                                refused[dim] = (v, (verdict or {}).get("reason", ""))
+                                if dim in upheld:
+                                    upheld.remove(dim)
+                                refused[dim] = (v, reason)
 
             # Whatever still stands refused is nulled — the fail-closed gate.
             downgraded = []

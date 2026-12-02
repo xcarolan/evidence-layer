@@ -523,3 +523,58 @@ def test_refused_anchor_is_reanchored_to_a_supportable_score(monkeypatch):
     assert propose_calls["n"] == 2
     assert validate_calls["n"] == 2
 
+
+
+def _run_validate(monkeypatch, *replies):
+    """Drive a live job through validate. Each reply is one Watson pass's `checks`."""
+    dims = ("financial_stability", "operational_resilience")
+    monkeypatch.setattr(llm, "available", lambda: True)
+    monkeypatch.setattr(llm, "coverage", lambda anchors, evidence:
+                        {d: [{"id": "EV-1", "kind": "x"}] if d in dims else []
+                         for d in anchors["dimensions"]})
+    monkeypatch.setattr(llm, "propose", lambda anchors, entity, evidence, dims=None, feedback=None: {
+        "dimensions": {d: {"score": 1, "confidence": "high", "summary": "s", "sources": ["EV-1"]}
+                       for d in dims},
+        "attempts": 1, "model": "producer", "prompt_hash": "h", "usage": {}, "cost_usd": 0.01,
+        "evidence_ids": ["EV-1"]})
+    queue = list(replies)
+    monkeypatch.setattr(llm, "validate_proposal", lambda anchors, entity, evidence, dims:
+                        {"checks": queue.pop(0), "usage": {}, "cost_usd": 0.01, "model": "watson"})
+
+    spec = runner.create_spec({"legal_name": "T"}, [{"title": "Doc", "body": "x", "kind": "x"}])
+    job = runner.create_job(spec["id"], mode="live")
+    runner.step(job["id"]); runner.step(job["id"]); result = runner.step(job["id"])
+    return spec, job, result
+
+
+_OK = {"verdict": "confirmed", "reason": "supported"}
+_NO = {"verdict": "unsupported", "reason": "over-reached"}
+
+
+@pytest.mark.parametrize("reply", [
+    {},                                                     # no checks at all
+    {"financial_stability": _OK},                           # one dimension omitted
+    {"financial_stability": _OK, "operational_resilience": None},
+    {"financial_stability": _OK, "operational_resilience": "confirmed"},  # wrong shape
+    [],                                                     # checks is not an object
+])
+def test_a_dimension_watson_does_not_answer_for_is_not_published(monkeypatch, reply):
+    spec, job, result = _run_validate(monkeypatch, reply, {})
+
+    assert spec["dimensions"]["operational_resilience"]["score"] is None
+    assert spec["dimensions"]["operational_resilience"]["validator_verdict"] == "insufficient"
+    assert "operational_resilience" in job["validation"]["downgraded"]
+    assert "operational_resilience" not in job["validation"]["upheld"]
+    assert result["event"]["ok"] is False
+
+
+def test_a_second_pass_refusal_withdraws_an_earlier_confirmation(monkeypatch):
+    spec, job, _ = _run_validate(
+        monkeypatch,
+        {"financial_stability": _OK, "operational_resilience": _NO},
+        {"financial_stability": _NO, "operational_resilience": _OK},
+    )
+
+    assert spec["dimensions"]["financial_stability"]["score"] is None
+    assert job["validation"]["upheld"] == ["operational_resilience"]
+    assert job["validation"]["downgraded"] == ["financial_stability"]

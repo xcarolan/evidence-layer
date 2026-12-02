@@ -51,16 +51,18 @@ and a test can walk the same path deterministically without sleeping.
 
 | # | Stage | Runs | Reads | Writes | Can fail the job |
 |---|---|---|---|---|---|
-| 1 | `research` | Sherlock | entity, rubric | evidence rows + `spec.document_ids` | yes — no provider, or provider unavailable |
+| 1 | `research` | Sherlock | entity, rubric | evidence rows + `spec.document_ids` | yes — research requested in replay mode, or with no search provider |
 | 2 | `propose` | Sherlock | evidence, rubric | `spec.dimensions[*].score/summary/sources` (facts, for a mechanical dimension) | yes — proposal refused twice |
-| 3 | `validate` | Watson | proposal + cited evidence | `score = null` on any anchor it refuses | yes — validator cannot run |
+| 3 | `validate` | Watson | proposal + cited evidence | one re-anchor, then `score = null` on any anchor still refused | yes — validator cannot run |
 | 4 | `compute` | code | surviving anchors | score, coverage, verdict | no — it always produces a verdict |
 | 5 | `review` | code | dimensions | review queue rows | no |
-| 6 | `publish` | code | everything | the record | no |
+| 6 | `publish` | code | everything | the record | yes — a live run with no bound registration number |
 
 **Stage 3 runs before stage 4 deliberately.** Validation must be able to stop an anchor
 before code turns it into a number. An earlier build had it after `compute`, which meant a
 refused finding had already been scored — `test_validation_runs_before_scoring` pins this.
+
+A job whose spec has been deleted fails at its next step, whatever the stage.
 
 ## 5. Two agents, one job each
 
@@ -71,8 +73,17 @@ It sees only the evidence for the dimensions it is asked about.
 
 **Watson** (`llm.validate_proposal`) receives the producer's anchor, its reasoning and its
 citations, and is prompted adversarially — *"your job is to try to break them"*. It returns
-`confirmed`, `unsupported` or `insufficient`. Anything not confirmed is set to `null`, with
-the producer's anchor retained as `producer_score` for the audit trail.
+`confirmed`, `unsupported` or `insufficient`.
+
+**Re-anchor.** A refused dimension is not nulled at once. `llm.propose` is called again for the
+refused dimensions only, with Watson's reasons as feedback, and Watson then checks the result.
+There is one round. A dimension still refused, or one that could not be re-checked, is set to
+`null`. `producer_score` retains the last anchor proposed, which after a re-anchor is the second
+one. The job records which dimensions were re-anchored, and both rounds count toward its cost.
+
+**Silence is not confirmation.** Every dimension that makes a claim needs a verdict. One that is
+missing from Watson's reply, or answered in the wrong shape, is treated as `insufficient`. A
+refusal on the second pass also withdraws a confirmation given on the first.
 
 This split exists because it caught a real defect. With one model call, a vendor's
 "no adverse media found" was scored as a *positive* sanctions anchor — nobody had screened
@@ -80,14 +91,18 @@ them, and absence of evidence became evidence of absence. The same bundle scored
 for one company and `+1` for a structurally identical one. A second, adversarial pass
 refused it.
 
-Rules encoded in Watson's prompt (`llm.WATSON_SYSTEM`):
+Rules encoded in Watson's prompt (`data/prompts/watson.md`):
 
 - absence of a negative finding is not a positive finding
 - a vendor's claim about itself is evidence of the claim, not of the fact
 - judge the evidence text, not the confidence of the summary
 
-A validator that cannot run **fails the job**. Silently passing an unvalidated proposal is
-the worst available outcome.
+A validator that cannot run on the first pass **fails the job**. Silently passing an unvalidated
+proposal is the worst available outcome.
+
+**Prompts are files.** `data/prompts/producer.md`, `watson.md` and `classifier.md` are read at
+startup. The trace records `prompt_version` and `validator_prompt_version`, each derived from the
+prompt text. The classifier prompt has no version on the record.
 
 **A mechanical dimension changes what is asked, not who decides.** `data_protection` is not
 anchored by either agent: the model supplies affirmative facts and
@@ -118,6 +133,11 @@ requirement named. The model cannot assert a basis it was never given.
 `registry_extract` (a register entry: name, number, status) is **identity** evidence. It is
 searched and recorded, and satisfies no scored dimension, because knowing a company exists
 says nothing about its finances, controls or owners. `researcher.IDENTITY_CLASSES`.
+
+**Identity.** The classifier is told the subject entity's name and jurisdiction, and a web page it
+marks `subject: false` is dropped before it can become evidence. This is name-level only: it is a
+model judgement, it does not match a registration number, and a label that omits `subject` is
+treated as being about the subject.
 
 Evidence arrives three ways, and each document keeps its provenance:
 
@@ -178,15 +198,17 @@ guarantee. `EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole 
 
 | Module | Lines | Responsibility | Must not |
 |---|---|---|---|
-| `store.py` | 175 | records + evidence seeded from fixtures; JSON persistence of the runtime delta and the finding overlay | overwrite a fixture |
+| `store.py` | 346 | records + evidence from fixtures; JSON snapshot or Postgres versions; review and finding overlays; delete | overwrite a fixture |
+| `db.py` | 336 | Postgres connections, record versions, jobs, specs, sessions | update an old record version in place |
+| `operators.py` | 96 | accounts, password hashing, session cookie | ship a default account |
 | `scoring.py` | 350 | anchors → score → verdict; mechanical procedures; band-floor guard; the pure core | call a model |
-| `llm.py` | 436 | provider transport, citation fence, fact/proposal validation, Watson prompt, sampler pinning, prompt versioning | decide coverage |
+| `llm.py` | 431 | provider transport, prompt loading and versioning, citation fence, proposal validation, Watson, sampler pinning | decide coverage |
 | `disqualifiers.py` | 68 | C7: which evidence classes can carry a finding, enforced at the write path | admit a finding with no official record |
 | `gate.py` | 116 | rubric fingerprint, recorded baseline, refuse a run under an unbaselined rubric | let a drifted rubric start a run |
-| `researcher.py` | 231 | discovery plan, fetch, classify, gap reporting | admit a page it could not read |
-| `registries.py` | 507 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
-| `runner.py` | 436 | stage sequencing, coverage gating, downgrade on refusal, run gate | let a stage silently pass |
-| `main.py` | 447 | HTTP surface, admin auth, disqualifier write path, kill-switch enforcement | hold business rules |
+| `researcher.py` | 240 | discovery plan, fetch, classify, identity check, gap reporting | admit a page it could not read |
+| `registries.py` | 513 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
+| `runner.py` | 635 | stage sequencing, coverage gating, re-anchor, downgrade on refusal, registration binding, run gate | let a stage silently pass |
+| `main.py` | 759 | HTTP surface and pages, evidence markdown, auth, review queue, delete and disqualifier routes, kill-switch enforcement | hold business rules |
 
 ## 10. Invariants
 
@@ -198,7 +220,7 @@ test is a wish, not a guarantee.
 | 1 | A model may cite only evidence IDs it was given | `test_a_proposal_citing_unknown_evidence_is_refused` |
 | 2 | A score with no source is refused; `null` is always permitted | `test_a_score_with_no_source_is_refused`, `test_score_without_sources_is_refused` |
 | 3 | A dimension with no qualifying evidence is never put to the model | `test_propose_is_never_asked_about_an_unqualified_dimension`, `test_no_qualifying_evidence_means_no_model_call` |
-| 4 | An anchor Watson does not confirm becomes `null`, never a number | `test_watson_downgrades_an_anchor_it_cannot_confirm` |
+| 4 | An anchor Watson does not confirm, after one re-anchor, becomes `null`, never a number | `test_watson_downgrades_an_anchor_it_cannot_confirm`, `test_refused_anchor_is_reanchored_to_a_supportable_score`, `test_a_dimension_watson_does_not_answer_for_is_not_published` |
 | 5 | A validator that cannot run fails the job | `test_a_validator_that_cannot_run_fails_the_job` |
 | 6 | A disqualifier cannot reject without a named human verifier | `test_unverified_disqualifier_cannot_produce_a_reject`, `test_verified_disqualifier_overrides_a_good_score` |
 | 7 | Below 60% weighted coverage, no score is published | `test_low_coverage_is_indeterminate_not_zero`, `test_indeterminate_publishes_no_number` |
@@ -212,10 +234,12 @@ test is a wish, not a guarantee.
 | 15 | A suspended switch withholds served output, not just the styling | `test_publication_suspension_withholds_served_output` |
 | 16 | No run starts under a rubric the recorded baseline does not match | `test_a_run_is_refused_when_the_rubric_drifted` |
 | 17 | The prompt version in a trace is derived from the prompt text | `test_the_prompt_version_moves_when_the_prompt_does`, `test_the_trace_names_the_prompt_and_rubric_it_ran_under` |
+| 18 | A page about a different entity is not evidence | `test_a_page_about_a_different_entity_is_not_evidence` |
+| 19 | The review queue is withheld while publication is suspended | `test_review_queue_is_withheld_while_suspended` |
 
 Two invariants are enforced by construction rather than by a test of their own: that
-`research` never claims retrieval it did not perform (the live branch has no retrieval call
-to skip), and that a stage cannot silently pass (every stage either returns an event or
+`research` never claims retrieval it did not perform (a live run that did not ask for research
+says none was performed), and that a stage cannot silently pass (every stage either returns an event or
 fails the job).
 
 ## 11. Extension points
