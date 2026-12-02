@@ -42,6 +42,7 @@ def test_an_unknown_company_does_not_match(monkeypatch):
 
 
 def test_annual_reports_are_audited_and_quarterly_ones_are_not(monkeypatch):
+    monkeypatch.setattr(R, "annual_report_excerpts", lambda url: None)
     monkeypatch.setattr(R, "tickers", lambda: FAKE_TICKERS)
     monkeypatch.setattr(R, "_submissions", lambda cik: {"name": "CATERPILLAR INC", "filings": {"recent": {
         "form": ["10-Q", "10-K"],
@@ -64,6 +65,7 @@ def test_annual_reports_are_audited_and_quarterly_ones_are_not(monkeypatch):
 
 
 def test_filing_documents_are_not_marked_derived(monkeypatch):
+    monkeypatch.setattr(R, "annual_report_excerpts", lambda url: None)
     """A filing index points at the real document, so it is not a computed view."""
     monkeypatch.setattr(R, "tickers", lambda: FAKE_TICKERS)
     monkeypatch.setattr(R, "_submissions", lambda cik: {"name": "CATERPILLAR INC", "filings": {"recent": {
@@ -264,3 +266,58 @@ def test_nz_jurisdiction_routes_to_nz_registry(monkeypatch):
     out = R.primary_sources({"legal_name": "Southern Cross Cable Network", "jurisdiction": "NZ"})
     assert [d["kind"] for d in out["documents"]] == ["registry_extract"]
     assert out["available"]["nzbn"]["public_register"] is True
+
+
+ANNUAL_REPORT = """<html><body>
+<p>Report of Independent Registered Public Accounting Firm</p><p>90</p>
+<p>Opinion on the Financial Statements</p>
+<p>We have audited the balance sheets. In our opinion, the financial statements present fairly.</p>
+<p>Basis for Opinion</p><p>These are the responsibility of management.</p>
+<p>We were in compliance with all debt covenants.</p>
+</body></html>"""
+
+
+def _page(text):
+    return lambda url, **kw: type("R", (), {"status_code": 200, "text": text})()
+
+
+def test_annual_report_excerpts_quote_the_opinion_and_mentions(monkeypatch):
+    monkeypatch.setattr(R.httpx, "get", _page(ANNUAL_REPORT))
+    out = R.annual_report_excerpts("u")
+    assert "present fairly" in out
+    assert "responsibility of management" not in out
+    assert "compliance with all debt covenants" in out
+    assert "going concern" not in out
+
+
+def test_an_unlocated_opinion_yields_no_excerpts(monkeypatch):
+    monkeypatch.setattr(R.httpx, "get", _page("<p>Nothing about an audit here.</p>"))
+    assert R.annual_report_excerpts("u") is None
+
+
+def test_xbrl_extract_carries_the_prior_year_and_margins(monkeypatch):
+    def series(a, b):
+        return {"units": {"USD": [
+            {"start": f"{y - 1}-07-01", "end": f"{y}-06-30", "val": v, "form": "10-K",
+             "fp": "FY", "filed": f"{y}-07-30"} for y, v in ((2025, a), (2026, b))]}}
+    facts = {"facts": {"us-gaap": {"Revenues": series(100, 200), "NetIncomeLoss": series(10, 50)}}}
+    monkeypatch.setattr(R, "tickers", lambda: FAKE_TICKERS)
+    monkeypatch.setattr(R.httpx, "get", lambda url, **kw: type(
+        "R", (), {"status_code": 200, "json": lambda self: facts})())
+    body = R.financial_document("Caterpillar Inc")[0][0]["body"]
+    assert "revenue, prior year: USD 100 for period ending 2025-06-30" in body
+    assert "net_margin: 25.0%" in body
+    assert "net_margin, prior year: 10.0%" in body
+
+
+def test_a_retired_xbrl_tag_does_not_beat_a_current_one(monkeypatch):
+    def tag(year, val):
+        return {"units": {"USD": [{"start": f"{year}-01-01", "end": f"{year}-12-31", "val": val,
+                                   "form": "10-K", "fp": "FY", "filed": f"{year + 1}-02-01"}]}}
+    facts = {"facts": {"us-gaap": {"NetIncomeLoss": tag(2010, 1), "ProfitLoss": tag(2025, 2)}}}
+    monkeypatch.setattr(R, "tickers", lambda: FAKE_TICKERS)
+    monkeypatch.setattr(R.httpx, "get", lambda url, **kw: type(
+        "R", (), {"status_code": 200, "json": lambda self: facts})())
+    body = R.financial_document("Caterpillar Inc")[0][0]["body"]
+    assert "net_income: USD 2 for period ending 2025-12-31" in body
+    assert "2010" not in body

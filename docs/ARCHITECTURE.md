@@ -190,7 +190,7 @@ Every record carries `applied_rule`, e.g.
 | mechanical dimension (facts → anchor) | **yes** | pure procedure, pinned by a fixture-migration test |
 
 The reproducibility claim applies to the *control layer*, not to retrieval or inference.
-Watson is pinned with temperature 0 and a fixed seed (`EVIDENCE_SEED`), which makes the validator reproducible
+In a live run, `financial_stability` anchor 2 is refused unless a `sector_median` document is cited. Research does not gather that class, so it has to be supplied. This rule is in `llm.py`, not the rubric, so the gate baseline does not cover it.\n\nWatson is pinned with temperature 0 and a fixed seed (`EVIDENCE_SEED`), which makes the validator reproducible
 *best-effort* — a provider can still route to a different backend, so the pin is an input to measurement, not a
 guarantee. `EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole run deterministic.
 
