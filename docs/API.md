@@ -55,7 +55,7 @@ are the signed-in operator. `GET /healthz` is open and checks the database.
 | POST | `/api/admin/counterparties/{cid}/disqualifiers/{index}/verify` | admin | name a verifier on a finding: `{by}`; the signed-in operator when a session is in force |
 | DELETE | `/api/admin/specs/{spec_id}` | admin | delete a runtime spec; fixtures are refused (404) |
 | DELETE | `/api/admin/counterparties/{cid}` | admin | delete a runtime record; fixtures are refused (404) |
-| POST | `/api/admin/jobs/{job_id}/step` | admin | advance one stage: `{job, event, done}` |
+| POST | `/api/admin/jobs/{job_id}/step` | admin | advance one stage: `{job, event, done}`. 409 if a step of this job is already running |
 | POST | `/api/admin/reset` | admin | return the demo to its seeded state |
 
 ## The gate
