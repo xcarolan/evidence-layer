@@ -81,8 +81,9 @@ There is one round. A dimension still refused, or one that could not be re-check
 `null`. `producer_score` retains the last anchor proposed, which after a re-anchor is the second
 one. The job records which dimensions were re-anchored, and both rounds count toward its cost.
 
-**Known gap.** On the first pass, only the verdicts Watson returns are acted on. A scored dimension
-that is missing from its reply keeps its anchor.
+**Silence is not confirmation.** Every dimension that makes a claim needs a verdict. One that is
+missing from Watson's reply, or answered in the wrong shape, is treated as `insufficient`. A
+refusal on the second pass also withdraws a confirmation given on the first.
 
 This split exists because it caught a real defect. With one model call, a vendor's
 "no adverse media found" was scored as a *positive* sanctions anchor — nobody had screened
@@ -206,7 +207,7 @@ guarantee. `EVIDENCE_PROVIDER=replay` (the default with no key) makes the whole 
 | `gate.py` | 116 | rubric fingerprint, recorded baseline, refuse a run under an unbaselined rubric | let a drifted rubric start a run |
 | `researcher.py` | 240 | discovery plan, fetch, classify, identity check, gap reporting | admit a page it could not read |
 | `registries.py` | 513 | EDGAR, Companies House, NZBN/Companies Register | substitute a search result for a register entry |
-| `runner.py` | 622 | stage sequencing, coverage gating, re-anchor, downgrade on refusal, registration binding, run gate | let a stage silently pass |
+| `runner.py` | 635 | stage sequencing, coverage gating, re-anchor, downgrade on refusal, registration binding, run gate | let a stage silently pass |
 | `main.py` | 759 | HTTP surface and pages, evidence markdown, auth, review queue, delete and disqualifier routes, kill-switch enforcement | hold business rules |
 
 ## 10. Invariants
@@ -219,7 +220,7 @@ test is a wish, not a guarantee.
 | 1 | A model may cite only evidence IDs it was given | `test_a_proposal_citing_unknown_evidence_is_refused` |
 | 2 | A score with no source is refused; `null` is always permitted | `test_a_score_with_no_source_is_refused`, `test_score_without_sources_is_refused` |
 | 3 | A dimension with no qualifying evidence is never put to the model | `test_propose_is_never_asked_about_an_unqualified_dimension`, `test_no_qualifying_evidence_means_no_model_call` |
-| 4 | An anchor Watson refuses, and does not confirm after one re-anchor, becomes `null` (see the known gap in §5) | `test_watson_downgrades_an_anchor_it_cannot_confirm`, `test_refused_anchor_is_reanchored_to_a_supportable_score` |
+| 4 | An anchor Watson does not confirm, after one re-anchor, becomes `null`, never a number | `test_watson_downgrades_an_anchor_it_cannot_confirm`, `test_refused_anchor_is_reanchored_to_a_supportable_score`, `test_a_dimension_watson_does_not_answer_for_is_not_published` |
 | 5 | A validator that cannot run fails the job | `test_a_validator_that_cannot_run_fails_the_job` |
 | 6 | A disqualifier cannot reject without a named human verifier | `test_unverified_disqualifier_cannot_produce_a_reject`, `test_verified_disqualifier_overrides_a_good_score` |
 | 7 | Below 60% weighted coverage, no score is published | `test_low_coverage_is_indeterminate_not_zero`, `test_indeterminate_publishes_no_number` |
