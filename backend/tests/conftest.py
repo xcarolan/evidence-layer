@@ -23,7 +23,8 @@ os.environ["EVIDENCE_PERSIST_DIR"] = tempfile.mkdtemp(prefix="evidence-layer-tes
 # that URL may point at a database the tests would empty.
 os.environ.pop("DATABASE_URL", None)
 
-_PROVIDER_VARS = ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "EVIDENCE_PROVIDER")
+_PROVIDER_VARS = ("OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "EVIDENCE_PROVIDER",
+                  "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
 
 
 @pytest.fixture(autouse=True)

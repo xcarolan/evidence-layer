@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import db, gate, store
-from . import llm, researcher
+from . import llm, researcher, tracing
 from .scoring import (
     ANCHOR_VERSION,
     MECHANICAL_PROCEDURES,
@@ -262,6 +262,11 @@ def _watson_verdicts(spec_dict: dict, checks) -> dict[str, tuple[str, str]]:
 
 def step(job_id: str) -> dict:
     """Advance one stage. Returns the event, plus job state."""
+    with tracing.job(job_id):
+        return _step(job_id)
+
+
+def _step(job_id: str) -> dict:
     job = JOBS.get(job_id)
     if not job:
         raise KeyError(job_id)
@@ -610,7 +615,10 @@ def _to_record(job: dict, s: dict) -> dict:
         "review": {k: {"state": "pending_review", "by": None, "at": None} for k in s["dimensions"]},
         "trace": {
             "run_id": f"RUN-{job['id']}",
-            "trace_id": uuid.uuid4().hex,
+            # A live run with tracing on carries its Langfuse trace ID. Replay makes no
+            # model calls, so there is no trace for it to point at.
+            "trace_id": ((job["mode"] == "live" and tracing.trace_id(job["id"]))
+                         or uuid.uuid4().hex),
             "model": (job.get("proposal") or {}).get("model") or "replay",
             # Derived from the prompt text, never a literal: a hardcoded version string
             # kept naming a prompt that had moved (the same defect as a stale rubric version).
