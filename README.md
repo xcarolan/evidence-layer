@@ -3,8 +3,10 @@
 A reference implementation of an auditable LLM pipeline: deterministic scoring, a fail-closed human gate on
 adverse findings, a measured review ledger, and a failure register with ten real incidents behind eleven controls.
 
-It runs on synthetic third-party risk assessments. No model is called, no API key is required, and every
-published figure is reproducible from the fixtures in this repository.
+It ships with synthetic third-party risk assessments. By default it runs in replay: no model is called, no
+API key is required, and every figure on the shipped records is reproducible from the fixtures in this
+repository. With provider keys set, it can also assess a counterparty you add, using real model calls
+(see [Live mode](#live-mode--assessing-a-real-counterparty)).
 
 ## Running it
 
@@ -150,10 +152,16 @@ carry the argument:
 | [`/c/CP-0005`](http://127.0.0.1:8080/c/CP-0005) | The same class of finding, verified by a person — now enforceable |
 | [`/c/CP-0010`](http://127.0.0.1:8080/c/CP-0010) | Below the coverage floor, so no number is published at all |
 | [`/c/CP-0002`](http://127.0.0.1:8080/c/CP-0002) | One dimension refused for lack of a source, the record scored on the rest |
+| [`/review`](http://127.0.0.1:8080/review) | The human-review queue: fields awaiting attestation and findings awaiting a verifier, with the actions to clear them |
 | [`/controls`](http://127.0.0.1:8080/controls) | The regression gate, live coverage figures, and the control set with its known limits |
 | [`/failure-register`](http://127.0.0.1:8080/failure-register) | Ten failures, eleven controls, one still open |
 | [`/corrections`](http://127.0.0.1:8080/corrections) | A correction that names what was wrong and who changed it |
 | [`/admin`](http://127.0.0.1:8080/admin) | **The operator console.** Pick a spec, run it, and watch six stages execute server-side; the new record appears on the list |
+
+The console also lists jobs. Each has a log of its stage events, and an unfinished job can be stepped on. Runtime specs and runtime records can be
+deleted (records from the register or the record page); fixtures cannot. Evidence pages render document bodies
+as basic markdown, with the HTML escaped and only web, mail, site-path and fragment links made clickable. The
+review queue is empty while publication is suspended.
 
 CP-0004 and CP-0005 are the pair worth reading together. Identical category of finding, opposite outcome, and
 the only difference is a human name and a timestamp.
@@ -214,6 +222,7 @@ something a reviewer can read.
 
 ```
 data/                     anchors, disqualifier rules, gate baseline, failure register, specs
+  prompts/                producer, Watson and classifier prompts, as editable markdown
   counterparties/         10 synthetic records
   evidence/               26 synthetic source documents
 backend/
@@ -223,7 +232,7 @@ backend/
   app/db.py               connections, versions, jobs, sessions
   app/operators.py        accounts, scrypt passwords, the session cookie
   app/runner.py           run engine: six stages, one call at a time
-  app/llm.py              provider transport, citation fence, Watson prompt
+  app/llm.py              provider transport, citation fence, prompt loading, producer and Watson calls
   app/disqualifiers.py    C7: the source-tier rule at the finding write path
   app/gate.py             the rubric fingerprint a run may start under
   app/researcher.py       Sherlock: discovery plan, fetch, classify
@@ -247,7 +256,9 @@ docker-compose.yml        Postgres 16 and the app, bound to 127.0.0.1:8080
 Six stages, in this order: **research → propose → validate → compute → review → publish**.
 Research is Sherlock finding evidence; propose is Sherlock choosing anchors; validate is
 Watson trying to break them; only then does code compute a score. Validation runs before
-scoring so a refused finding is never turned into a number.
+scoring so a refused finding is never turned into a number. In a live run a refused dimension
+gets one re-anchor: the producer sees Watson's reason, proposes again, and Watson checks again.
+Whatever is still refused is set to `null`.
 
 The console at `/admin` is the operator surface: it takes a specification, walks it through
 research → propose → validate → compute → review → publish one stage per request, and appends
@@ -282,13 +293,20 @@ Or put them in a `.env` file (copy `.env.example`) — `run.sh` loads it automat
 
 You supply the evidence. By default Sherlock performs no retrieval — it says so explicitly — and the
 model may only cite the document identifiers it was given — a proposal that invents a source is rejected and
-re-asked once, then refused. Set `research=true` when creating the entity to let Sherlock web-search and query the registries instead. The aggregate is still computed in code, and the fail-closed gate still applies:
+re-asked once, then refused. Set `research=true` when creating the entity to let Sherlock web-search and query the registries instead
+(this needs `TAVILY_API_KEY`, and the job fails at the research stage without it or in replay). The aggregate is still computed in code, and the fail-closed gate still applies:
 in testing, a well-documented counterparty came back `INDETERMINATE` because no adverse-media evidence was
 supplied for the highest-weighted dimension. Refusing to score silence is the point.
 
 **If you assess a real company:** this is an assessment aid, not a published rating. Output can be wrong and
 reproducibility is best-effort (temperature 0, fixed seed) rather than guaranteed. Do not circulate an assessment
 of a named entity without human sign-off.
+
+### Editing the prompts
+
+The three prompts are `data/prompts/producer.md`, `watson.md` and `classifier.md`. They are read at startup, so
+restart after an edit. Each record carries a version derived from the producer and Watson prompt text. The
+classifier prompt is not versioned on the record.
 
 ## Tests
 
