@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -260,10 +261,28 @@ def _watson_verdicts(spec_dict: dict, checks) -> dict[str, tuple[str, str]]:
     return out
 
 
+class JobBusy(RuntimeError):
+    """A step was requested while another step of the same job was still running."""
+
+
+# One lock per job. Requests are served on a thread pool, and two overlapping steps would
+# run one stage twice and then count it twice, skipping the stage after it. In-process
+# only: this assumes a single server process.
+_LOCKS: dict[str, threading.Lock] = {}
+
+
 def step(job_id: str) -> dict:
     """Advance one stage. Returns the event, plus job state."""
-    with tracing.job(job_id):
-        return _step(job_id)
+    if job_id not in JOBS:
+        raise KeyError(job_id)
+    lock = _LOCKS.setdefault(job_id, threading.Lock())
+    if not lock.acquire(blocking=False):
+        raise JobBusy(f"{job_id} is already running a step")
+    try:
+        with tracing.job(job_id):
+            return _step(job_id)
+    finally:
+        lock.release()
 
 
 def _step(job_id: str) -> dict:
@@ -534,6 +553,14 @@ def _step(job_id: str) -> dict:
 
     elif stage == "publish":
         if job["mode"] == "live":
+            # Backstop for the fail-closed gate: no record without a completed validation,
+            # however the job's stage counter got here.
+            if not job.get("validation"):
+                job["status"] = "failed"
+                ev = _event(job, stage, "refused: this live job has no completed validation, "
+                            "so its anchors were never checked — start a new run", ok=False)
+                _save(job, s)
+                return {"job": job, "event": ev, "done": True}
             bound = bind_registration(s)
             if bound is None:
                 job["status"] = "failed"

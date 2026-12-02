@@ -187,6 +187,7 @@ def _publish_live(spec_id: str):
     job = runner.create_job(spec_id, "tester", mode="replay")
     job["mode"] = "live"
     job["stage_index"] = runner.STAGES.index("publish")
+    job["validation"] = {"upheld": []}  # these tests are about registration binding
     return runner.step(job["id"])
 
 
@@ -258,3 +259,31 @@ def test_stepping_a_job_whose_spec_was_deleted_fails_the_job():
     assert result["done"] is True
     assert result["job"]["status"] == "failed"
     assert "deleted" in result["event"]["detail"]
+
+
+def test_a_second_step_is_refused_while_one_is_running(monkeypatch):
+    job = runner.create_job(runner.SPECS[0]["id"], mode="replay")
+    real, seen = runner._step, []
+
+    def slow(job_id):
+        with pytest.raises(runner.JobBusy):
+            runner.step(job_id)
+        seen.append(True)
+        return real(job_id)
+
+    monkeypatch.setattr(runner, "_step", slow)
+    runner.step(job["id"])
+    assert seen and runner.JOBS[job["id"]]["stage_index"] == 1
+    monkeypatch.setattr(runner, "_step", real)
+    runner.step(job["id"])          # the lock was released
+    assert runner.JOBS[job["id"]]["stage_index"] == 2
+
+
+def test_a_live_job_without_validation_cannot_publish():
+    job = runner.create_job(runner.SPECS[0]["id"], mode="replay")
+    job["mode"] = "live"
+    job["stage_index"] = runner.STAGES.index("publish")
+    out = runner.step(job["id"])
+    assert out["job"]["status"] == "failed"
+    assert "no completed validation" in out["event"]["detail"]
+    assert out["job"]["record_id"] is None

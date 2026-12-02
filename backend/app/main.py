@@ -719,6 +719,8 @@ def admin_step(job_id: str, operator: dict | None = Depends(require_operator)):
     """Advance a job by exactly one stage and return the event it produced."""
     try:
         return runner.step(job_id)
+    except runner.JobBusy as e:
+        raise HTTPException(409, str(e))
     except KeyError:
         raise HTTPException(404, f"No such job: {job_id}")
 
