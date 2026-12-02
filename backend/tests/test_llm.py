@@ -578,3 +578,27 @@ def test_a_second_pass_refusal_withdraws_an_earlier_confirmation(monkeypatch):
     assert spec["dimensions"]["financial_stability"]["score"] is None
     assert job["validation"]["upheld"] == ["operational_resilience"]
     assert job["validation"]["downgraded"] == ["financial_stability"]
+
+
+@pytest.mark.parametrize("sources, has_median, refused", [
+    (["A"], False, True),
+    (["A"], True, True),
+    (["A", "M"], True, False),
+])
+def test_anchor_two_needs_cited_sector_median_evidence(sources, has_median, refused):
+    from app import llm
+    docs = [{"id": "A", "kind": "audited_accounts"}]
+    if has_median:
+        docs.append({"id": "M", "kind": "sector_median"})
+    cov = {"financial_stability": llm.qualifying(
+        {"dimensions": {"financial_stability": {"requires": ["audited_accounts"]}}},
+        docs, "financial_stability")}
+    proposed = {"financial_stability": {"score": 2, "sources": sources}}
+    assert bool(llm._unevidenced_anchors(proposed, cov)) is refused
+
+
+def test_sector_median_alone_does_not_cover_the_dimension():
+    from app import llm
+    anchors = {"dimensions": {"financial_stability": {"requires": ["audited_accounts"]}}}
+    docs = [{"id": "M", "kind": "sector_median"}]
+    assert llm.qualifying(anchors, docs, "financial_stability") == []

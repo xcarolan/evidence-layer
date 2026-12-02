@@ -17,6 +17,7 @@ without it the UK path reports itself unavailable rather than silently finding l
 
 from __future__ import annotations
 
+import html
 import os
 import re
 from datetime import date
@@ -144,6 +145,75 @@ def entity_document(name: str) -> tuple[list[dict], str | None]:
     }], None
 
 
+# Bounds on what an annual report may contribute to a prompt.
+_OPINION_CHARS = 2500
+_SENTENCE_CHARS = 600
+_MAX_SENTENCES = 6
+
+
+def _plain_text(markup: str) -> str:
+    """Filing HTML as text, one block element per line."""
+    text = re.sub(r"(?is)<(script|style|ix:header)\b.*?</\1>", " ", markup)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"(?i)</(p|div|tr|table|li|h\d)>|<br[^>]*>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", "", text)).replace("\xa0", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    return re.sub(r"\s*\n\s*", "\n", text).strip()
+
+
+def _audit_opinion(text: str) -> str | None:
+    """The auditor's opinion on the financial statements, quoted, or None if not located.
+
+    The heading must be followed by "We have audited" (or the wording of a disclaimer), so a
+    table of contents or a passing reference is not mistaken for the opinion. The separate
+    opinion on internal control has a different heading and is not matched.
+    """
+    heading = re.search(
+        r"(?im)^(?:(?:qualified |adverse |disclaimer of )?opinions? on the (?:consolidated )?"
+        r"financial statements[^\n]*|(?:qualified|adverse|disclaimer of) opinion)\n"
+        r"(?=we have audited|we were engaged)", text)
+    if not heading:
+        return None
+    section = text[heading.start():heading.start() + _OPINION_CHARS]
+    return re.split(r"(?im)^(?:basis for (?:\w+ )?opinions?|critical audit matters?)\b", section)[0].strip()
+
+
+def _mentions(text: str, term: str) -> str | None:
+    """Quote the sentences that use a term, or None when there are none.
+
+    A word missing from a document is not evidence of anything, so nothing is said about it.
+    """
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n", text)]
+    hits = list(dict.fromkeys(s for s in sentences if re.search(term, s, re.IGNORECASE)))
+    if not hits:
+        return None
+    shown = "\n".join(f"- {s[:_SENTENCE_CHARS]}" for s in hits[:_MAX_SENTENCES])
+    return (f'Sentences in the primary document mentioning "{term}" '
+            f"({min(len(hits), _MAX_SENTENCES)} of {len(hits)} shown):\n{shown}")
+
+
+def annual_report_excerpts(url: str) -> str | None:
+    """Quoted passages from an annual report that bear on financial stability.
+
+    None when the document cannot be read or its audit opinion cannot be located.
+    """
+    try:
+        r = httpx.get(url, headers=_ua(), timeout=90)
+        if r.status_code != 200:
+            return None
+        text = _plain_text(r.text)
+    except Exception:
+        return None
+    opinion = _audit_opinion(text)
+    if not opinion:
+        return None
+    parts = ["Excerpts quoted from the filed document by an automated extraction. This is not "
+             "the whole report, and exhibits were not read.",
+             f"AUDITOR'S REPORT (extract)\n{opinion}",
+             _mentions(text, "going concern"), _mentions(text, "covenant")]
+    return "\n\n".join(p for p in parts if p)
+
+
 def filing_documents(name: str) -> tuple[list[dict], str | None]:
     """The actual filing index for the most recent periodic reports.
 
@@ -171,28 +241,52 @@ def filing_documents(name: str) -> tuple[list[dict], str | None]:
             if form_i != form or not doc:
                 continue
             acc_nodash = acc.replace("-", "")
+            url = EDGAR_FILING.format(cik=cik, acc=acc_nodash, doc=doc)
+            excerpts = annual_report_excerpts(url) if audited else None
+            if excerpts:
+                note = excerpts
+            else:
+                note = (("A Form 10-K contains audited financial statements and the auditor's opinion. "
+                         if audited else
+                         "A Form 10-Q contains unaudited interim financial information and carries no "
+                         "auditor's opinion. ")
+                        + "This record establishes what was filed and when; it does not summarise the "
+                          "figures or the opinion.")
             out.append({
                 "title": f"SEC {form} filed {filed} — {match['title']}",
                 "issuer": "SEC EDGAR",
                 "date": filed,
-                "url": EDGAR_FILING.format(cik=cik, acc=acc_nodash, doc=doc),
+                "url": url,
                 "kind": kind,
                 "derived": False,
                 "body": (f"Periodic report on Form {form}, filed with the SEC on {filed}.\n"
                          f"Filer: {match['title']} (CIK {cik:010d}), ticker {match.get('ticker', '')}.\n"
                          f"Accession: {acc}\nPrimary document: {doc}\n"
                          f"Filing index: {EDGAR_BROWSE.format(cik=cik, form=form)}\n"
-                         + ("A Form 10-K contains audited financial statements and the auditor's opinion. "
-                            if audited else
-                            "A Form 10-Q contains unaudited interim financial information and carries no "
-                            "auditor's opinion. ")
-                         + "This record establishes what was filed and when; it does not summarise the "
-                           "figures or the opinion."),
+                         + note),
             })
             break
         if len(out) >= 2:
             break
     return out, (None if out else "no periodic report (10-K/10-Q) in recent filings")
+
+
+def _prior_year(pool: list[dict], latest: dict) -> dict | None:
+    """The value for the period ending about a year before the latest one, as last filed."""
+    try:
+        end = date.fromisoformat(latest["end"])
+        matches = [x for x in pool if x.get("val") is not None
+                   and 350 <= (end - date.fromisoformat(x["end"])).days <= 380]
+    except (KeyError, ValueError):
+        return None
+    return max(matches, key=lambda x: (x["end"], x.get("filed", ""))) if matches else None
+
+
+def _full_year(x: dict) -> bool:
+    """False for a quarter reported inside an annual filing. Balances have no start."""
+    if not x.get("start"):
+        return True
+    return (date.fromisoformat(x["end"]) - date.fromisoformat(x["start"])).days > 300
 
 
 def financial_document(name: str) -> tuple[list[dict], str | None]:
@@ -211,25 +305,39 @@ def financial_document(name: str) -> tuple[list[dict], str | None]:
 
     us_gaap = (facts.get("facts") or {}).get("us-gaap") or {}
     lines = []
+    values: dict[str, dict] = {}
     for label, concepts in CONCEPTS.items():
+        # Filers change tags over time, so take the concept with the most recent figure,
+        # not the first one that has ever been used. Ties keep the preferred order.
+        found = []
         for concept in concepts:
             node = us_gaap.get(concept)
             if not node:
                 continue
             units = node.get("units") or {}
             series = units.get("USD") or next(iter(units.values()), [])
-            annual = [x for x in series if x.get("form") in ("10-K", "10-K/A") and x.get("fp") == "FY"]
-            pool = annual or series
-            if not pool:
-                continue
-            pool = sorted(pool, key=lambda x: (x.get("end", ""), x.get("filed", "")))
-            latest = pool[-1]
-            val = latest.get("val")
-            if val is None:
-                continue
-            lines.append(f"{label}: USD {val:,} for period ending {latest.get('end')} "
-                         f"({concept}, form {latest.get('form')}, filed {latest.get('filed')})")
-            break
+            annual = [x for x in series if x.get("form") in ("10-K", "10-K/A") and x.get("fp") == "FY"
+                      and _full_year(x)]
+            pool = sorted(annual or series, key=lambda x: (x.get("end", ""), x.get("filed", "")))
+            if pool and pool[-1].get("val") is not None:
+                found.append((concept, annual, pool[-1]))
+        if not found:
+            continue
+        concept, annual, latest = max(found, key=lambda f: f[2].get("end", ""))
+        lines.append(f"{label}: USD {latest['val']:,} for period ending {latest.get('end')} "
+                     f"({concept}, form {latest.get('form')}, filed {latest.get('filed')})")
+        prior = _prior_year(annual, latest)
+        if prior:
+            lines.append(f"{label}, prior year: USD {prior['val']:,} for period ending "
+                         f"{prior['end']} ({concept}, filed {prior.get('filed')})")
+        values[label] = {"latest": latest, "prior": prior}
+    # Net margin, only where both figures cover the same period.
+    for key, title in (("latest", "net_margin"), ("prior", "net_margin, prior year")):
+        rev = (values.get("revenue") or {}).get(key)
+        inc = (values.get("net_income") or {}).get(key)
+        if rev and inc and rev.get("val") and rev.get("end") == inc.get("end"):
+            lines.append(f"{title}: {inc['val'] / rev['val']:.1%} for period ending {rev['end']} "
+                         "(computed: net_income / revenue)")
     if not lines:
         return [], "no usable XBRL financial concepts for this filer"
     body = ("Derived from the filer's XBRL company facts, as filed with the SEC. These are the "

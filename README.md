@@ -269,7 +269,7 @@ routes require the admin key. On the reference deployment they require the signe
 
 | Source | Jurisdiction | Needs a key | What it yields |
 |---|---|---|---|
-| SEC EDGAR | US | no | filer identity, XBRL financials, 10-K/10-Q filing indexes |
+| SEC EDGAR | US | no | filer identity, XBRL financials with prior year, 10-K/10-Q filing indexes, audit opinion excerpts from annual reports |
 | Companies House | UK | `COMPANIES_HOUSE_API_KEY` | register entry, PSC statement, accounts history |
 | NZ Companies Register | NZ | no (public page) | entity name, company number, NZBN, status |
 | NZBN API v5 | NZ | `NZBN_API_KEY` | the same, from the supported API |

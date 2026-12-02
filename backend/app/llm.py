@@ -79,6 +79,12 @@ class ProposalError(RuntimeError):
     pass
 
 
+# Anchors that assert a comparison, and the evidence class the comparison needs. The
+# anchor is refused unless a document of that class is cited. It is enforced here because
+# a model, and its validator, can both talk themselves into "above the sector median".
+ANCHOR_EVIDENCE = {("financial_stability", 2): "sector_median"}
+
+
 def _anchor_text(anchors: dict, dimension: str) -> str:
     d = anchors["dimensions"][dimension]
     lines = [f"{k}: {v}" for k, v in sorted(d["anchors"].items(), key=lambda kv: -int(kv[0]))]
@@ -88,7 +94,12 @@ def _anchor_text(anchors: dict, dimension: str) -> str:
 def qualifying(anchors: dict, evidence: list[dict], dim: str) -> list[dict]:
     """The evidence a dimension is allowed to rest on — decided by the rubric, not the model."""
     required = set(anchors["dimensions"][dim].get("requires") or [])
-    return [e for e in evidence if e.get("kind") in required]
+    found = [e for e in evidence if e.get("kind") in required]
+    if found:
+        # Comparison data travels with a covered dimension; it cannot cover one by itself.
+        extra = {kind for (d, _), kind in ANCHOR_EVIDENCE.items() if d == dim}
+        found += [e for e in evidence if e.get("kind") in extra - required]
+    return found
 
 
 def coverage(anchors: dict, evidence: list[dict]) -> dict[str, list[dict]]:
@@ -134,6 +145,10 @@ def build_prompt(anchors: dict, entity: dict, evidence: list[dict], dims: list[s
         head = (_mechanical_section(anchors, dim)
                 if anchors["dimensions"][dim].get("mechanical")
                 else f"DIMENSION: {dim}\nANCHORS\n{_anchor_text(anchors, dim)}")
+        for (gated_dim, anchor), kind in ANCHOR_EVIDENCE.items():
+            if gated_dim == dim and not any(e.get("kind") == kind for e in cov[dim]):
+                head += (f"\nAnchor {anchor} is NOT available: it needs {kind} evidence and "
+                         f"none was supplied. Do not choose it.")
         sections.append(
             f"{head}\nEVIDENCE FOR THIS DIMENSION ONLY — cite nothing else here\n{docs}"
         )
@@ -270,13 +285,17 @@ def propose(anchors: dict, entity: dict, evidence: list[dict],
     allowed_by_dim = {d: {e["id"] for e in cov[d]} for d in asked}
     attempts = []
 
+    def _check(proposed: dict) -> list[str]:
+        return (_validate(proposed, anchors, allowed_by_dim, asked)
+                + _unevidenced_anchors(proposed, cov))
+
     for _ in range(2):
         out = _call(SYSTEM, prompt, model)
         attempts.append(out)
         data = out["data"]
         proposed = (data or {}).get("dimensions") or {}
 
-        violations = _validate(proposed, anchors, allowed_by_dim, asked)
+        violations = _check(proposed)
         if not violations:
             return {
                 "dimensions": {d: proposed[d] for d in asked},
@@ -297,8 +316,22 @@ def propose(anchors: dict, entity: dict, evidence: list[dict],
 
     raise ProposalError(
         "proposal rejected twice: "
-        + "; ".join(_validate(attempts[-1]["data"].get("dimensions", {}), anchors, allowed_by_dim, asked))
+        + "; ".join(_check(attempts[-1]["data"].get("dimensions", {})))
     )
+
+
+def _unevidenced_anchors(proposed: dict, cov: dict[str, list[dict]]) -> list[str]:
+    """Anchors chosen without citing the evidence class they depend on."""
+    problems = []
+    for (dim, anchor), kind in ANCHOR_EVIDENCE.items():
+        d = proposed.get(dim) or {}
+        if d.get("score") != anchor:
+            continue
+        needed = {e["id"] for e in cov.get(dim, []) if e.get("kind") == kind}
+        sources = d.get("sources")
+        if not isinstance(sources, list) or not needed.intersection(sources):
+            problems.append(f"{dim}: anchor {anchor} requires cited {kind} evidence")
+    return problems
 
 
 def validate_proposal(anchors: dict, entity: dict, evidence: list[dict],
