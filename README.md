@@ -238,6 +238,7 @@ backend/
   app/researcher.py       Sherlock: discovery plan, fetch, classify
   app/registries.py       SEC EDGAR, Companies House, NZBN / Companies Register
   app/main.py             FastAPI pages and API, including /healthz and /api/login
+  app/mcp_server.py       read-only MCP tools over the same routes, kill switch included
   tests/                  the demo suite, plus Postgres tests when a disposable database is set
 frontend/
   templates/              Jinja2
@@ -307,6 +308,37 @@ of a named entity without human sign-off.
 The three prompts are `data/prompts/producer.md`, `watson.md` and `classifier.md`. They are read at startup, so
 restart after an edit. Each record carries a version derived from the producer and Watson prompt text. The
 classifier prompt is not versioned on the record.
+
+## MCP server — the register as agent tools
+
+`backend/app/mcp_server.py` exposes the register to any MCP client (Claude Code, Claude Desktop, an agent
+framework) over stdio. With the venv `run.sh` created:
+
+```bash
+claude mcp add evidence-layer -- "$PWD/.venv/bin/python" -m app.mcp_server   # run from backend/
+```
+
+| Tool | Returns |
+|---|---|
+| `list_counterparties` | Verdict, score and coverage for every record |
+| `get_assessment` | One record: dimensions, anchors, cited evidence, disqualifiers, flags, `applied_rule` |
+| `get_evidence` | A source document and its provenance, the body marked as untrusted text |
+| `get_regression_gate` | The C3 gate — the same result CI enforces |
+| `get_review_queue` | What still needs a human before sign-off |
+| `get_coverage` | How much of the register rests on reviewed evidence |
+| `get_failure_register` | The failures behind the controls |
+
+Four decisions, each tested in `backend/tests/test_mcp.py`:
+
+- **Read-only, by design.** No tool attests, verifies, runs, deletes or suspends. Those are decision rights
+  held by named people (C2, C5, C10). An agent that could attest its own findings would put the model back
+  inside the boundary this repository exists to draw. Every tool carries `read_only_hint`.
+- **One code path.** Each tool calls the function its HTTP route serves, so the kill switch withholds through
+  MCP exactly as it does on `/api` — an agent sees `SUSPENDED` and no number.
+- **Fresh on every call.** The MCP process re-reads the store and the publication state before answering, so a
+  takedown in the console applies on the next call, not the next restart.
+- **Evidence is data.** Researched bodies are web text; `get_evidence` returns them in an envelope marked
+  `untrusted_source_text`, with provenance, so the calling model is told the text carries no authority.
 
 ## Tests
 
